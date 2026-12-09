@@ -14,6 +14,7 @@
             <th class="i18n-lan-name"></th>
             <th class="i18n-lan-inetport"></th>
             <th class="i18n-lan-ip"></th>
+            <th class="i18n-lan-protocol"></th>
             <th class="i18n-lan-options"></th>
         </tr>
     </thead>
@@ -23,6 +24,14 @@
             <td><%:=data[i].name%></td>
             <td><%:=data[i].inetPort%></td>
             <td><%:=data[i].lan%></td>
+            <td>
+                <% var proto = data[i].protocol || 'tcp'; %>
+                <% if(proto === 'udp') { %>
+                <span class="layui-badge layui-bg-blue">UDP</span>
+                <% } else { %>
+                <span class="layui-badge layui-bg-green">TCP</span>
+                <% } %>
+            </td>
             <td>
               <a data-index="<%:=i%>" class="layui-btn layui-btn-mini mapping-edit"></a>
               <a data-index="<%:=i%>" class="layui-btn layui-btn-danger layui-btn-mini mapping-delete"></a>
@@ -42,6 +51,7 @@
 	$(".i18n-lan-name").html($.i18n.prop('lan.name'));
 	$(".i18n-lan-inetport").html($.i18n.prop('lan.inetport'));
 	$(".i18n-lan-ip").html($.i18n.prop('lan.ip'));
+	$(".i18n-lan-protocol").html($.i18n.prop('lan.protocol'));
 	$(".i18n-lan-options").html($.i18n.prop('public.options'));
 	$(".mapping-edit").html($.i18n.prop('public.edit'));
 	$(".mapping-delete").html($.i18n.prop('public.delete'));

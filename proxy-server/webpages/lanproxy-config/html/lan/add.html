@@ -21,6 +21,15 @@
           <input type="text" name="lan" autocomplete="off" placeholder="" class="layui-input">
         </div>
       </div>
+      <div class="layui-form-item">
+        <label class="layui-form-label i18n-lan-protocol"></label>
+        <div class="layui-input-block">
+          <select name="protocol" lay-filter="protocol">
+            <option value="tcp">TCP</option>
+            <option value="udp">UDP</option>
+          </select>
+        </div>
+      </div>
        <div class="layui-form-item">
 	    <div class="layui-input-block">
 	      <button class="layui-btn add"></button>
@@ -30,10 +39,15 @@
     </div>
 </div>
 <script>
+layui.use(['form'], function(){
+    var form = layui.form;
+    form.render('select');
+});
 $(".i18n-new-proxy").html($.i18n.prop('lan.addnewconfig'));
 $(".i18n-lan-name").html($.i18n.prop('lan.name'));
 $(".i18n-lan-inetport").html($.i18n.prop('lan.inetport'));
 $(".i18n-lan-ip").html($.i18n.prop('lan.ip'));
+$(".i18n-lan-protocol").html($.i18n.prop('lan.protocol'));
 $("input[name='inetPort']").attr("placeholder", $.i18n.prop('lan.inetport.placeholder'));
 $("input[name='lan']").attr("placeholder", $.i18n.prop('lan.ip.placeholder'));
 $(".add").html($.i18n.prop('public.submit'));
@@ -64,10 +78,14 @@ $(".add").click(function(){
         return;
     }
 
+    var protocol = $("select[name='protocol']").val();
+    if(!protocol) protocol = "tcp";
+
     clientList[clientIndex].proxyMappings.push({
     	name:name,
     	inetPort:inetPort,
-    	lan:lan
+    	lan:lan,
+    	protocol:protocol
     });
 
     api_invoke("/config/update", clientList, function(data) {

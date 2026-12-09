@@ -48,6 +48,7 @@
         <tr>
             <th class="th-client-name"><%:=$.i18n.prop('client.name')%></th>
             <th class="th-client-key"><%:=$.i18n.prop('client.key')%></th>
+            <th class="th-host-ip"><%:=$.i18n.prop('client.hostip')%></th>
             <th class="th-status"><%:=$.i18n.prop('client.status')%></th>
             <th class="th-options"><%:=$.i18n.prop('public.options')%></th>
         </tr>
@@ -57,6 +58,7 @@
         <tr>
             <td><%:=data[i].name%></td>
             <td><%:=data[i].clientKey%></td>
+            <td><%:=data[i].hostIp || '-'%></td>
             <td>
                 <% if(data[i].status == 1){ %>
                 <span class="layui-badge layui-bg-green"><%:=$.i18n.prop('client.status.online')%></span>
