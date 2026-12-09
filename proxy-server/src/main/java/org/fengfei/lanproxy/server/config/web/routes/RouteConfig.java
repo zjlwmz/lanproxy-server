@@ -1,5 +1,6 @@
 package org.fengfei.lanproxy.server.config.web.routes;
 
+import java.net.InetSocketAddress;
 import java.nio.charset.Charset;
 import java.util.List;
 import java.util.Map;
@@ -85,8 +86,13 @@ public class RouteConfig {
                     Channel channel = ProxyChannelManager.getCmdChannel(client.getClientKey());
                     if (channel != null) {
                         client.setStatus(1);// online
+                        InetSocketAddress remoteAddr = (InetSocketAddress) channel.remoteAddress();
+                        if (remoteAddr != null) {
+                            client.setHostIp(remoteAddr.getAddress().getHostAddress());
+                        }
                     } else {
                         client.setStatus(0);// offline
+                        client.setHostIp(null);
                     }
                 }
                 return ResponseInfo.build(ProxyConfig.getInstance().getClients());

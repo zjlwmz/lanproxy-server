@@ -185,6 +185,7 @@ public class ProxyConfig implements Serializable {
 
         Map<String, List<Integer>> clientInetPortMapping = new HashMap<String, List<Integer>>();
         Map<Integer, String> inetPortLanInfoMapping = new HashMap<Integer, String>();
+        Map<Integer, String> inetPortProtocolMapping = new HashMap<Integer, String>();
 
         // 构造端口映射关系
         for (Client client : clients) {
@@ -200,6 +201,14 @@ public class ProxyConfig implements Serializable {
                 ports.add(port);
                 if (inetPortLanInfoMapping.containsKey(port)) {
                     throw new IllegalArgumentException("一个公网端口只能映射一个后端信息，不能重复: " + port);
+                }
+
+                // TCP / UDP 协议校验
+                String protocol = mapping.getProtocol();
+                String prev = inetPortProtocolMapping.put(port, protocol);
+                if (prev != null && !prev.equalsIgnoreCase(protocol)) {
+                    throw new IllegalArgumentException(
+                            "公网端口 " + port + " 不能同时配置 TCP 和 UDP 协议");
                 }
 
                 inetPortLanInfoMapping.put(port, mapping.getLan());
@@ -297,6 +306,31 @@ public class ProxyConfig implements Serializable {
         return ports;
     }
 
+    /** 返回指定协议（"tcp"/"udp"）的 inetPort 列表 */
+    public List<Integer> getUserPortsByProtocol(final String protocol) {
+        List<Integer> ports = new ArrayList<Integer>();
+        for (Client client : clients) {
+            for (ClientProxyMapping m : client.getProxyMappings()) {
+                if (protocol.equalsIgnoreCase(m.getProtocol())) {
+                    ports.add(m.getInetPort());
+                }
+            }
+        }
+        return ports;
+    }
+
+    /** 查 inetPort 对应的协议类型 */
+    public String getProtocolByInetPort(int inetPort) {
+        for (Client client : clients) {
+            for (ClientProxyMapping m : client.getProxyMappings()) {
+                if (inetPort == m.getInetPort()) {
+                    return m.getProtocol();
+                }
+            }
+        }
+        return "tcp";
+    }
+
     public static ProxyConfig getInstance() {
         return instance;
     }
@@ -321,6 +355,9 @@ public class ProxyConfig implements Serializable {
         private List<ClientProxyMapping> proxyMappings;
 
         private int status;
+
+        /** 客户端主机IP地址（运行时填充） */
+        private String hostIp;
 
         public String getClientKey() {
             return clientKey;
@@ -354,6 +391,14 @@ public class ProxyConfig implements Serializable {
             this.status = status;
         }
 
+        public String getHostIp() {
+            return hostIp;
+        }
+
+        public void setHostIp(String hostIp) {
+            this.hostIp = hostIp;
+        }
+
     }
 
     /**
@@ -372,6 +417,12 @@ public class ProxyConfig implements Serializable {
 
         /** 备注名称 */
         private String name;
+
+        /**
+         * 协议类型：tcp 或 udp，默认 tcp。
+         * 注意：同一个 inetPort 不能同时配置 TCP 和 UDP。
+         */
+        private String protocol = "tcp";
 
         public Integer getInetPort() {
             return inetPort;
@@ -395,6 +446,14 @@ public class ProxyConfig implements Serializable {
 
         public void setName(String name) {
             this.name = name;
+        }
+
+        public String getProtocol() {
+            return protocol == null ? "tcp" : protocol;
+        }
+
+        public void setProtocol(String protocol) {
+            this.protocol = protocol;
         }
 
     }

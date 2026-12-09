@@ -1,10 +1,12 @@
 package org.fengfei.lanproxy.server.handlers;
 
+import java.net.InetSocketAddress;
 import java.util.List;
 
 import org.fengfei.lanproxy.protocol.Constants;
 import org.fengfei.lanproxy.protocol.ProxyMessage;
 import org.fengfei.lanproxy.server.ProxyChannelManager;
+import org.fengfei.lanproxy.server.UdpSessionManager;
 import org.fengfei.lanproxy.server.config.ProxyConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,6 +46,9 @@ public class ServerChannelHandler extends SimpleChannelInboundHandler<ProxyMessa
                 break;
             case ProxyMessage.P_TYPE_TRANSFER:
                 handleTransferMessage(ctx, proxyMessage);
+                break;
+            case ProxyMessage.C_TYPE_UDP_REGISTER:
+                handleUdpRegisterMessage(ctx, proxyMessage);
                 break;
             default:
                 break;
@@ -148,6 +153,21 @@ public class ServerChannelHandler extends SimpleChannelInboundHandler<ProxyMessa
 
         logger.info("set port => channel, {}, {}, {}", clientKey, ports, ctx.channel());
         ProxyChannelManager.addCmdChannel(ports, clientKey, ctx.channel());
+    }
+
+    /**
+     * 处理 Client 经 UDP 通道注册过来的消息（TCP 控制通道作为兜底）。
+     * 实际 UDP 通道注册走 ClientUdpChannelHandler。
+     */
+    private void handleUdpRegisterMessage(ChannelHandlerContext ctx, ProxyMessage proxyMessage) {
+        String clientKey = proxyMessage.getUri();
+        if (clientKey == null || clientKey.isEmpty()) {
+            logger.warn("UDP_REGISTER clientKey empty");
+            return;
+        }
+        // 这里的 UDP 通道通过 attr 携带——但 TCP 控制通道上没有 UDP 通道引用，
+        // 真正的 addUdpChannel 走 ClientUdpChannelHandler。此处作为占位日志。
+        logger.debug("UDP_REGISTER from clientKey {} via TCP control channel (defer to UDP handler)", clientKey);
     }
 
     @Override
