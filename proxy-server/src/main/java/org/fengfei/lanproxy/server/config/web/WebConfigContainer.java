@@ -1,6 +1,12 @@
 package org.fengfei.lanproxy.server.config.web;
 
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
 import org.fengfei.lanproxy.common.container.Container;
+import org.fengfei.lanproxy.server.ProxyServerContainer;
 import org.fengfei.lanproxy.server.config.ProxyConfig;
 import org.fengfei.lanproxy.server.config.web.routes.RouteConfig;
 import org.slf4j.Logger;
@@ -24,7 +30,23 @@ public class WebConfigContainer implements Container {
 
     private NioEventLoopGroup serverBossGroup;
 
-    public WebConfigContainer() {
+    private final ProxyServerContainer proxyServer;
+
+    private final ThreadPoolExecutor portChecks = checkExecutor("port-status", 1, 4);
+    private final ThreadPoolExecutor tunnelChecks = checkExecutor("tunnel-check", 2, 2);
+
+    private static ThreadPoolExecutor checkExecutor(final String name, int threads, int queueSize) {
+        return new ThreadPoolExecutor(threads, threads, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<Runnable>(queueSize),
+                new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable task) {
+                        return new Thread(task, name);
+                    }
+                });
+    }
+
+    public WebConfigContainer(ProxyServerContainer proxyServer) {
+        this.proxyServer = proxyServer;
 
         // 配置管理，并发处理很小，使用单线程处理网络事件
         serverBossGroup = new NioEventLoopGroup(1);
@@ -34,6 +56,7 @@ public class WebConfigContainer implements Container {
 
     @Override
     public void start() {
+        RouteConfig.init(proxyServer);
         ServerBootstrap httpServerBootstrap = new ServerBootstrap();
         httpServerBootstrap.group(serverBossGroup, serverWorkerGroup).channel(NioServerSocketChannel.class)
                 .childHandler(new ChannelInitializer<SocketChannel>() {
@@ -45,7 +68,7 @@ public class WebConfigContainer implements Container {
                         pipeline.addLast(new HttpServerCodec());
                         pipeline.addLast(new HttpObjectAggregator(64 * 1024));
                         pipeline.addLast(new ChunkedWriteHandler());
-                        pipeline.addLast(new HttpRequestHandler());
+                        pipeline.addLast(new HttpRequestHandler(portChecks, tunnelChecks));
                     }
                 });
 
@@ -57,11 +80,12 @@ public class WebConfigContainer implements Container {
             throw new RuntimeException(ex);
         }
 
-        RouteConfig.init();
     }
 
     @Override
     public void stop() {
+        portChecks.shutdown();
+        tunnelChecks.shutdown();
         serverBossGroup.shutdownGracefully();
         serverWorkerGroup.shutdownGracefully();
     }

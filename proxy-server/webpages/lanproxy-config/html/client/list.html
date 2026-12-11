@@ -1,77 +1,130 @@
-<div class="layui-tab layui-tab-brief">
-	<ul class="layui-tab-title site-demo-title">
-		<li class="layui-this detail-page"></li>
-	</ul>
-	<div class="main-content"></div>
-</div>
-<script>
-    $(".layui-this.detail-page").html($.i18n.prop('client.list'));
-	window.clientList = [];
-	api_invoke("/config/detail", {}, function(data) {
-		if (data.code == 20000) {
-			clientList = data.data;
-			var html = template($("#client-tpl").html(), data);
-			$(".main-content").html(html);
-			$(".mapping-config").click(function() {
-		        window.clientIndex = $(this).attr("data-index");
-		        load_page("html/lan/list.html");
-			});
-			$(".client-edit").click(function() {
-				window.clientIndex = $(this).attr("data-index");
-				load_page("html/client/edit.html");
-			});
-			$(".client-delete").click(function() {
-				window.clientIndex = $(this).attr("data-index");
-				layer.confirm($.i18n.prop('public.confirm.delete'), {
-			        title: $.i18n.prop('public.tips'),
-		            btn : [ $.i18n.prop('public.ok'), $.i18n.prop('public.cancel') ]
-		        }, function(i) {
-					layer.close(i);
-					clientList.splice(clientIndex, 1);
-					api_invoke("/config/update", clientList, function(data) {
-						if (data.code != 20000) {
-							layer.alert(data.message);
-						} else {
-	                         location.reload();
-						}
-					})
-				});
-			});
-		} else {
-			alert(data.message);
-		}
-	});
-</script>
+<section class="workspace-page" id="client-overview">
+    <header class="page-heading">
+        <div>
+            <h1 data-i18n="menu.client.list"></h1>
+            <p data-i18n="console.clients_description"></p>
+        </div>
+        <button type="button" class="layui-btn open-client-add" data-i18n="client.add"></button>
+    </header>
+
+    <div class="overview-cards">
+        <div class="overview-card"><span data-i18n="console.clients_total"></span><strong data-stat="clients">—</strong></div>
+        <div class="overview-card is-online"><span data-i18n="console.clients_online"></span><strong data-stat="online">—</strong></div>
+        <div class="overview-card"><span data-i18n="console.tunnels_total"></span><strong data-stat="tunnels">—</strong></div>
+    </div>
+
+    <section class="panel" aria-labelledby="client-table-title">
+        <header class="panel-toolbar">
+            <h2 id="client-table-title" data-i18n="client.list"></h2>
+            <div class="toolbar-controls">
+                <input type="search" class="layui-input search-input client-search" data-i18n-placeholder="console.search_clients">
+                <button type="button" class="layui-btn layui-btn-primary refresh-clients" data-i18n="ports.refresh"></button>
+            </div>
+        </header>
+        <div class="client-results"></div>
+        <p class="panel-state no-client-match" role="status" data-i18n="console.no_matches" style="display:none"></p>
+    </section>
+</section>
+
 <script id="client-tpl" type="text/html">
-<table class="layui-table" lay-skin="line">
-    <thead>
-        <tr>
-            <th class="th-client-name"><%:=$.i18n.prop('client.name')%></th>
-            <th class="th-client-key"><%:=$.i18n.prop('client.key')%></th>
-            <th class="th-host-ip"><%:=$.i18n.prop('client.hostip')%></th>
-            <th class="th-status"><%:=$.i18n.prop('client.status')%></th>
-            <th class="th-options"><%:=$.i18n.prop('public.options')%></th>
-        </tr>
-    </thead>
-    <tbody>
-    <%for(var i = 0; i < data.length; i++) {%>
-        <tr>
-            <td><%:=data[i].name%></td>
-            <td><%:=data[i].clientKey%></td>
-            <td><%:=data[i].hostIp || '-'%></td>
-            <td>
-                <% if(data[i].status == 1){ %>
-                <span class="layui-badge layui-bg-green"><%:=$.i18n.prop('client.status.online')%></span>
-                <% } else { %>
-                <span class="layui-badge layui-bg-gray"><%:=$.i18n.prop('client.status.offline')%></span>
-                <% }%>
-            </td>
-            <td>
-              <a data-index="<%:=i%>" class="layui-btn layui-btn-mini client-edit"><%:=$.i18n.prop('public.edit')%></a>
-              <a data-index="<%:=i%>" class="layui-btn layui-btn-danger layui-btn-mini client-delete"><%:=$.i18n.prop('public.delete')%></a>
-            </td>
-        </tr>
-    <%}%>
-    </tbody>
-</table>
+<div class="table-scroll" tabindex="0" role="region" aria-labelledby="client-table-title">
+    <table class="layui-table">
+        <thead><tr>
+            <th scope="col"><%:= $.i18n.prop('client.name') %></th>
+            <th scope="col"><%:= $.i18n.prop('client.status') %></th>
+            <th scope="col"><%:= $.i18n.prop('client.hostip') %></th>
+            <th scope="col"><%:= $.i18n.prop('client.key') %></th>
+            <th scope="col"><%:= $.i18n.prop('public.options') %></th>
+        </tr></thead>
+        <tbody>
+        <% for (var i = 0; i < data.length; i++) { %>
+            <tr data-index="<%:= i %>">
+                <td class="entity-name"><%:= data[i].name %></td>
+                <td><span class="layui-badge <%:= Number(data[i].status) === 1 ? 'layui-bg-green' : 'layui-bg-gray' %>"><%:= $.i18n.prop(Number(data[i].status) === 1 ? 'client.status.online' : 'client.status.offline') %></span></td>
+                <td class="mono"><%:= data[i].hostIp || '—' %></td>
+                <td class="mono dim key-cell"><%:= data[i].clientKey %></td>
+                <td class="cell-actions"><div class="table-actions">
+                    <button type="button" class="layui-btn layui-btn-primary layui-btn-mini mapping-config"><%:= $.i18n.prop('lan.proxyconfig') %></button>
+                    <button type="button" class="layui-btn layui-btn-primary layui-btn-mini client-edit"><%:= $.i18n.prop('public.edit') %></button>
+                    <button type="button" class="layui-btn layui-btn-danger layui-btn-mini client-delete"><%:= $.i18n.prop('public.delete') %></button>
+                </div></td>
+            </tr>
+        <% } %>
+        </tbody>
+    </table>
+</div>
+</script>
+
+<script>
+(function () {
+    var root = $("#client-overview");
+    var results = root.find(".client-results");
+    var refresh = root.find(".refresh-clients");
+    var search = root.find(".client-search");
+    var current = [];
+
+    function showMessage(key) {
+        root.find(".no-client-match").hide();
+        results.empty().append($("<p>", {"class": "panel-state", role: "status"}).text($.i18n.prop(key)));
+    }
+
+    function filter() {
+        var term = $.trim(search.val()).toLowerCase();
+        var found = 0;
+        results.find("tbody tr").each(function () {
+            var client = current[Number($(this).attr("data-index"))];
+            var match = [client.name, client.hostIp].join(" ").toLowerCase().indexOf(term) !== -1;
+            $(this).toggle(match);
+            if (match) found++;
+        });
+        root.find(".no-client-match").toggle(current.length > 0 && results.find("table").length > 0 && found === 0);
+    }
+
+    function loadClients() {
+        refresh.prop("disabled", true);
+        showMessage("console.loading");
+        return api_invoke("/config/detail", {}, function (response) {
+            if (!$.contains(document, root[0])) return;
+            current = response.data;
+            setClientConfig(current);
+            root.find("[data-stat=clients]").text(current.length);
+            root.find("[data-stat=online]").text(current.filter(function (client) { return Number(client.status) === 1; }).length);
+            root.find("[data-stat=tunnels]").text(current.reduce(function (total, client) {
+                return total + (client.proxyMappings || []).length;
+            }, 0));
+            if (!current.length) {
+                showMessage("console.no_clients");
+                return;
+            }
+            results.html(template($("#client-tpl").html(), {data: current}));
+            filter();
+        }, function () {
+            if ($.contains(document, root[0])) showMessage("console.error");
+        }).always(function () { refresh.prop("disabled", false); });
+    }
+
+    root.find(".open-client-add").on("click", function () { load_page("html/client/add.html"); });
+    refresh.on("click", loadClients);
+    search.on("input", filter);
+    results.on("click", ".mapping-config, .client-edit, .client-delete", function () {
+        var button = $(this);
+        var index = Number(button.closest("tr").attr("data-index"));
+        if (!button.hasClass("client-delete")) {
+            window.clientIndex = index;
+            load_page(button.hasClass("mapping-config") ? "html/lan/list.html" : "html/client/edit.html");
+            return;
+        }
+
+        layer.confirm($.i18n.prop("public.confirm.delete"), {
+            title: $.i18n.prop("public.tips"),
+            btn: [$.i18n.prop("public.ok"), $.i18n.prop("public.cancel")]
+        }, function (dialog) {
+            layer.close(dialog);
+            var updated = current.slice();
+            updated.splice(index, 1);
+            api_invoke("/config/update", updated, loadClients);
+        });
+    });
+    loadClients();
+}());
 </script>

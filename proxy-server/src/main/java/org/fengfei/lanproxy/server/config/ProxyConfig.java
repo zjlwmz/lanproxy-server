@@ -54,6 +54,10 @@ public class ProxyConfig implements Serializable {
     /** 代理服务器与代理客户端通信端口 */
     private Integer serverPort;
 
+    private final int tunnelPortStart;
+
+    private final int tunnelPortEnd;
+
     /** 配置服务绑定主机host */
     private String configServerBind;
 
@@ -78,6 +82,8 @@ public class ProxyConfig implements Serializable {
     /** 代理服务器上的每个对外端口（key）对应的代理客户端背后的真实服务器信息（value） */
     private volatile Map<Integer, String> inetPortLanInfoMapping = new HashMap<Integer, String>();
 
+    private volatile Map<Integer, UdpMapping> udpMappings = new HashMap<Integer, UdpMapping>();
+
     /** 配置变化监听器 */
     private List<ConfigChangedListener> configChangedListeners = new ArrayList<ConfigChangedListener>();
 
@@ -86,6 +92,18 @@ public class ProxyConfig implements Serializable {
         // 代理服务器主机和端口配置初始化
         this.serverPort = Config.getInstance().getIntValue("server.port");
         this.serverBind = Config.getInstance().getStringValue("server.bind", "0.0.0.0");
+
+        String tunnelPortRange = Config.getInstance()
+                .getStringValue("server.tunnel.port-range", "9000-9100").trim();
+        if (!tunnelPortRange.matches("[0-9]{1,5}\\s*-\\s*[0-9]{1,5}")) {
+            throw new IllegalArgumentException("server.tunnel.port-range must use start-end format");
+        }
+        String[] tunnelPorts = tunnelPortRange.split("\\s*-\\s*");
+        this.tunnelPortStart = Integer.parseInt(tunnelPorts[0]);
+        this.tunnelPortEnd = Integer.parseInt(tunnelPorts[1]);
+        if (tunnelPortStart < 1 || tunnelPortEnd > 65535 || tunnelPortStart > tunnelPortEnd) {
+            throw new IllegalArgumentException("server.tunnel.port-range must be within 1-65535, in ascending order");
+        }
 
         // 配置服务器主机和端口配置初始化
         this.configServerPort = Config.getInstance().getIntValue("config.server.port");
@@ -104,6 +122,14 @@ public class ProxyConfig implements Serializable {
 
     public Integer getServerPort() {
         return this.serverPort;
+    }
+
+    public int getTunnelPortStart() {
+        return tunnelPortStart;
+    }
+
+    public int getTunnelPortEnd() {
+        return tunnelPortEnd;
     }
 
     public String getServerBind() {
@@ -157,7 +183,7 @@ public class ProxyConfig implements Serializable {
     /**
      * 解析配置文件
      */
-    public void update(String proxyMappingConfigJson) {
+    public synchronized void update(String proxyMappingConfigJson) {
 
         File file = new File(CONFIG_FILE);
         try {
@@ -187,6 +213,8 @@ public class ProxyConfig implements Serializable {
         Map<Integer, String> inetPortLanInfoMapping = new HashMap<Integer, String>();
         Map<Integer, String> inetPortProtocolMapping = new HashMap<Integer, String>();
 
+        Map<Integer, UdpMapping> udpMappings = new HashMap<Integer, UdpMapping>();
+
         // 构造端口映射关系
         for (Client client : clients) {
             String clientKey = client.getClientKey();
@@ -212,6 +240,9 @@ public class ProxyConfig implements Serializable {
                 }
 
                 inetPortLanInfoMapping.put(port, mapping.getLan());
+                if ("udp".equalsIgnoreCase(protocol)) {
+                    udpMappings.put(port, new UdpMapping(clientKey, mapping.getLan()));
+                }
             }
         }
 
@@ -219,6 +250,7 @@ public class ProxyConfig implements Serializable {
         this.clientInetPortMapping = clientInetPortMapping;
         this.inetPortLanInfoMapping = inetPortLanInfoMapping;
         this.clients = clients;
+        this.udpMappings = udpMappings;
 
         if (proxyMappingConfigJson != null) {
             try {
@@ -306,6 +338,10 @@ public class ProxyConfig implements Serializable {
         return ports;
     }
 
+    public boolean isUserPortConfigured(int port) {
+        return inetPortLanInfoMapping.containsKey(port);
+    }
+
     /** 返回指定协议（"tcp"/"udp"）的 inetPort 列表 */
     public List<Integer> getUserPortsByProtocol(final String protocol) {
         List<Integer> ports = new ArrayList<Integer>();
@@ -319,16 +355,18 @@ public class ProxyConfig implements Serializable {
         return ports;
     }
 
-    /** 查 inetPort 对应的协议类型 */
-    public String getProtocolByInetPort(int inetPort) {
-        for (Client client : clients) {
-            for (ClientProxyMapping m : client.getProxyMappings()) {
-                if (inetPort == m.getInetPort()) {
-                    return m.getProtocol();
-                }
-            }
+    public UdpMapping getUdpMapping(int port) {
+        return udpMappings.get(port);
+    }
+
+    public static final class UdpMapping {
+        public final String clientKey;
+        public final String lanInfo;
+
+        private UdpMapping(String clientKey, String lanInfo) {
+            this.clientKey = clientKey;
+            this.lanInfo = lanInfo;
         }
-        return "tcp";
     }
 
     public static ProxyConfig getInstance() {

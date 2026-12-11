@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import org.fengfei.lanproxy.common.JsonUtil;
 import org.fengfei.lanproxy.server.ProxyChannelManager;
+import org.fengfei.lanproxy.server.ProxyServerContainer;
 import org.fengfei.lanproxy.server.config.ProxyConfig;
 import org.fengfei.lanproxy.server.config.ProxyConfig.Client;
 import org.fengfei.lanproxy.server.config.web.ApiRoute;
@@ -38,9 +39,9 @@ public class RouteConfig {
     private static Logger logger = LoggerFactory.getLogger(RouteConfig.class);
 
     /** 管理员不能同时在多个地方登录 */
-    private static String token;
+    private static volatile String token;
 
-    public static void init() {
+    public static void init(ProxyServerContainer proxyServer) {
 
         ApiRoute.addMiddleware(new RequestMiddleware() {
 
@@ -98,6 +99,10 @@ public class RouteConfig {
                 return ResponseInfo.build(ProxyConfig.getInstance().getClients());
             }
         });
+
+        ApiRoute.addRoute("/config/ports/status", new PortStatusRoute());
+        ApiRoute.addRoute("/config/tunnels/status", new TunnelStatusRoute(proxyServer));
+        ApiRoute.addRoute("/config/tunnels/check", new TunnelCheckRoute());
 
         // 更新配置
         ApiRoute.addRoute("/config/update", new RequestHandler() {

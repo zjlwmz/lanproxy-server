@@ -1,0 +1,12 @@
+<section class="workspace-page" id="ports-overview">
+    <header class="page-heading">
+        <div>
+            <h1 data-i18n="ports.title"></h1>
+            <p data-i18n="console.ports_description"></p>
+        </div>
+    </header>
+    <div class="panel port-panel" id="port-status-page"></div>
+</section>
+<script>
+$("#port-status-page").append(createPortStatusGrid({protocol: "tcp"}));
+</script>

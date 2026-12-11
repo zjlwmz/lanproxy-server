@@ -16,6 +16,8 @@ public class ResponseInfo implements Serializable {
 
     public static final int CODE_SYSTEM_ERROR = 50000;
 
+    public static final int CODE_SERVICE_UNAVAILABLE = 50300;
+
     private int code;
 
     private String message;

@@ -4,6 +4,8 @@ import java.io.File;
 import java.io.RandomAccessFile;
 import java.net.URI;
 import java.nio.charset.Charset;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 
 import org.fengfei.lanproxy.common.JsonUtil;
 
@@ -34,8 +36,16 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<FullHttpRequ
 
     private static final String SERVER_VS = "LPS-0.1";
 
+    private final Executor portChecks;
+    private final Executor tunnelChecks;
+
+    public HttpRequestHandler(Executor portChecks, Executor tunnelChecks) {
+        this.portChecks = portChecks;
+        this.tunnelChecks = tunnelChecks;
+    }
+
     @Override
-    protected void channelRead0(ChannelHandlerContext ctx, FullHttpRequest request) throws Exception {
+    protected void channelRead0(final ChannelHandlerContext ctx, final FullHttpRequest request) throws Exception {
 
         // GET返回页面；POST请求接口
         if (request.getMethod() != HttpMethod.POST) {
@@ -43,8 +53,38 @@ public class HttpRequestHandler extends SimpleChannelInboundHandler<FullHttpRequ
             return;
         }
 
-        ResponseInfo responseInfo = ApiRoute.run(request);
+        String path = new URI(request.getUri()).getPath();
+        Executor worker = "/config/ports/status".equals(path) ? portChecks
+                : "/config/tunnels/check".equals(path) ? tunnelChecks : null;
+        if (worker != null) {
+            request.retain();
+            try {
+                worker.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            if (ctx.channel().isActive()) {
+                                outputApi(ctx, request, ApiRoute.run(request));
+                            }
+                        } finally {
+                            request.release();
+                        }
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                request.release();
+                outputApi(ctx, request, ResponseInfo.build(ResponseInfo.CODE_SERVICE_UNAVAILABLE,
+                        "Port check service is busy"));
+            }
+            return;
+        }
+        outputApi(ctx, request, ApiRoute.run(request));
+    }
 
+    private void outputApi(ChannelHandlerContext ctx, FullHttpRequest request, ResponseInfo responseInfo) {
+        if (responseInfo == null) {
+            responseInfo = ResponseInfo.build(ResponseInfo.CODE_SYSTEM_ERROR, "System error");
+        }
         // 错误码规则：除100取整为http状态码
         outputContent(ctx, request, responseInfo.getCode() / 100, JsonUtil.object2json(responseInfo),
                 "Application/json;charset=utf-8");

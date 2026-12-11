@@ -40,12 +40,6 @@ public class ProxyChannelManager {
 
     private static Map<String, Channel> cmdChannels = new ConcurrentHashMap<String, Channel>();
 
-    /** Client UDP 数据通道映射（clientKey → Client DatagramChannel） */
-    private static Map<String, Channel> udpChannels = new ConcurrentHashMap<String, Channel>();
-
-    /** Client UDP 地址（clientKey → 该 Client 发 UDP 包的 sender 地址，用于 Server 反向发包） */
-    private static Map<String, InetSocketAddress> clientUdpAddresses = new ConcurrentHashMap<String, InetSocketAddress>();
-
     static {
         ProxyConfig.getInstance().addConfigChangedListener(new ConfigChangedListener() {
 
@@ -179,24 +173,13 @@ public class ProxyChannelManager {
         }
 
         String clientKey = channel.attr(CHANNEL_CLIENT_KEY).get();
-        Channel channel0 = cmdChannels.remove(clientKey);
-        if (channel != channel0) {
-            cmdChannels.put(clientKey, channel);
-        }
+        cmdChannels.remove(clientKey, channel);
 
-        List<Integer> ports = channel.attr(CHANNEL_PORT).get();
-        for (int port : ports) {
-            Channel proxyChannel = portCmdChannelMapping.remove(port);
-            if (proxyChannel == null) {
-                continue;
-            }
-
-            // 在执行断连之前新的连接已经连上来了
-            if (proxyChannel != channel) {
-                portCmdChannelMapping.put(port, proxyChannel);
+        synchronized (portCmdChannelMapping) {
+            for (int port : channel.attr(CHANNEL_PORT).get()) {
+                portCmdChannelMapping.remove(port, channel);
             }
         }
-
         if (channel.isActive()) {
             logger.info("disconnect proxy channel {}", channel);
             channel.close();
@@ -292,50 +275,6 @@ public class ProxyChannelManager {
      */
     public static Map<String, Channel> getUserChannels(Channel cmdChannel) {
         return cmdChannel.attr(USER_CHANNELS).get();
-    }
-
-    // ========= UDP 通道管理 =========
-
-    /**
-     * 注册 Client UDP 数据通道
-     */
-    public static void addUdpChannel(String clientKey, Channel udpChannel, InetSocketAddress clientUdpAddress) {
-        udpChannel.attr(Constants.UDP_CHANNEL_CLIENT_KEY).set(clientKey);
-        udpChannels.put(clientKey, udpChannel);
-        clientUdpAddresses.put(clientKey, clientUdpAddress);
-        logger.info("register UDP channel for clientKey {}, address {}, {}", clientKey, clientUdpAddress, udpChannel);
-    }
-
-    /** 获取 Client UDP 数据通道 */
-    public static Channel getUdpChannel(String clientKey) {
-        return udpChannels.get(clientKey);
-    }
-
-    /** 获取 Client 的 UDP sender 地址 */
-    public static InetSocketAddress getClientUdpAddress(String clientKey) {
-        return clientUdpAddresses.get(clientKey);
-    }
-
-    /** 更新 Client 的 UDP sender 地址（每次收到该 Client 的 UDP 包后都要刷新） */
-    public static void refreshClientUdpAddress(String clientKey, InetSocketAddress clientUdpAddress) {
-        clientUdpAddresses.put(clientKey, clientUdpAddress);
-    }
-
-    /**
-     * 移除 Client UDP 数据通道
-     */
-    public static void removeUdpChannel(Channel udpChannel) {
-        String clientKey = udpChannel.attr(Constants.UDP_CHANNEL_CLIENT_KEY).get();
-        if (clientKey != null) {
-            Channel old = udpChannels.remove(clientKey);
-            if (old != null && old != udpChannel) {
-                // 已经被新通道替换了
-                udpChannels.put(clientKey, old);
-                return;
-            }
-            clientUdpAddresses.remove(clientKey);
-            logger.info("remove UDP channel for clientKey {}, {}", clientKey, udpChannel);
-        }
     }
 
 }

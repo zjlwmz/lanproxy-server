@@ -2,7 +2,12 @@ package org.fengfei.lanproxy.server;
 
 import java.net.BindException;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
@@ -13,6 +18,7 @@ import org.fengfei.lanproxy.common.container.ContainerHelper;
 import org.fengfei.lanproxy.protocol.IdleCheckHandler;
 import org.fengfei.lanproxy.protocol.ProxyMessageDecoder;
 import org.fengfei.lanproxy.protocol.ProxyMessageEncoder;
+import org.fengfei.lanproxy.protocol.UdpMessageCodec;
 import org.fengfei.lanproxy.server.config.ProxyConfig;
 import org.fengfei.lanproxy.server.config.ProxyConfig.ConfigChangedListener;
 import org.fengfei.lanproxy.server.config.web.WebConfigContainer;
@@ -24,9 +30,12 @@ import org.fengfei.lanproxy.server.metrics.handler.BytesMetricsHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.netty.bootstrap.AbstractBootstrap;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.bootstrap.ServerBootstrap;
+import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
+import io.netty.channel.FixedRecvByteBufAllocator;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelOption;
@@ -59,9 +68,19 @@ public class ProxyServerContainer implements Container, ConfigChangedListener {
 
     private NioEventLoopGroup serverBossGroup;
 
+    // Reconciled under the ProxyConfig monitor so status reads see completed updates.
+    private final Map<Integer, Channel> tcpListeners = new HashMap<>();
+    private final Map<Integer, ListenerState> tcpFailures = new HashMap<>();
+    private final Map<Integer, ListenerState> udpFailures = new HashMap<>();
+
+    public enum ListenerState {
+        LISTENING, NOT_LISTENING, PORT_IN_USE, BIND_FAILED
+    }
+
     public ProxyServerContainer() {
 
-        serverBossGroup = new NioEventLoopGroup();
+        // One event loop accepts connections for all TCP listeners; workers handle forwarding.
+        serverBossGroup = new NioEventLoopGroup(1);
         serverWorkerGroup = new NioEventLoopGroup();
 
         ProxyConfig.getInstance().addConfigChangedListener(this);
@@ -94,12 +113,9 @@ public class ProxyServerContainer implements Container, ConfigChangedListener {
             initializeSSLTCPTransport(host, port, new SslContextCreator().initSSLContext());
         }
 
-        startUserPort();
-
         // 新增：UDP 数据通道端口（Client 注册 + 双向转发）
         startUdpChannelPort();
-        // 新增：UDP 用户端口（按 protocol="udp" 的 inetPort bind）
-        startUdpUserPorts();
+        onChanged();
     }
 
     private void initializeSSLTCPTransport(String host, int port, final SSLContext sslContext) {
@@ -144,20 +160,25 @@ public class ProxyServerContainer implements Container, ConfigChangedListener {
             }
         });
 
-        List<Integer> ports = ProxyConfig.getInstance().getUserPortsByProtocol("tcp");
-        for (int port : ports) {
-            try {
-                bootstrap.bind(port).get();
-                logger.info("bind TCP user port " + port);
-            } catch (Exception ex) {
-
-                // BindException表示该端口已经绑定过
-                if (!(ex.getCause() instanceof BindException)) {
-                    throw new RuntimeException(ex);
-                }
+        Set<Integer> ports = new HashSet<>(ProxyConfig.getInstance().getUserPortsByProtocol("tcp"));
+        Iterator<Map.Entry<Integer, Channel>> existing = tcpListeners.entrySet().iterator();
+        while (existing.hasNext()) {
+            Map.Entry<Integer, Channel> listener = existing.next();
+            if (!ports.contains(listener.getKey()) || !listener.getValue().isActive()) {
+                listener.getValue().close().syncUninterruptibly();
+                existing.remove();
             }
         }
 
+        tcpFailures.keySet().retainAll(ports);
+        for (Integer port : ports) {
+            if (port != null && !tcpListeners.containsKey(port)) {
+                Channel channel = bindTunnel(bootstrap, port, "TCP", tcpFailures);
+                if (channel != null) {
+                    tcpListeners.put(port, channel);
+                }
+            }
+        }
     }
 
     /** bind UDP 数据通道端口：Client 连上来注册自己，之后双向转发 UDP ProxyMessage */
@@ -171,7 +192,9 @@ public class ProxyServerContainer implements Container, ConfigChangedListener {
             Bootstrap bootstrap = new Bootstrap();
             bootstrap.group(serverWorkerGroup)
                     .channel(NioDatagramChannel.class)
-                    .option(ChannelOption.SO_RCVBUF, 65536)
+                    .option(ChannelOption.RCVBUF_ALLOCATOR,
+                            new FixedRecvByteBufAllocator(UdpMessageCodec.RECEIVE_BUFFER_SIZE))
+                    .option(ChannelOption.SO_RCVBUF, UdpMessageCodec.RECEIVE_BUFFER_SIZE)
                     .option(ChannelOption.SO_SNDBUF, 65536)
                     .handler(new ChannelInitializer<DatagramChannel>() {
                         @Override
@@ -189,44 +212,83 @@ public class ProxyServerContainer implements Container, ConfigChangedListener {
     /** bind 所有 protocol="udp" 的 inetPort */
     private void startUdpUserPorts() {
         List<Integer> udpPorts = ProxyConfig.getInstance().getUserPortsByProtocol("udp");
-        if (udpPorts.isEmpty()) {
-            return;
-        }
-
-        for (int port : udpPorts) {
-            try {
-                Bootstrap bootstrap = new Bootstrap();
-                bootstrap.group(serverWorkerGroup)
-                        .channel(NioDatagramChannel.class)
-                        .option(ChannelOption.SO_RCVBUF, 65536)
-                        .option(ChannelOption.SO_SNDBUF, 65536)
-                        .handler(new ChannelInitializer<DatagramChannel>() {
-                            @Override
-                            protected void initChannel(DatagramChannel ch) {
-                                ch.pipeline().addLast(new UserUdpChannelHandler());
-                            }
-                        });
-                bootstrap.bind(port).sync();
-                logger.info("bind UDP user port {}", port);
-            } catch (Exception e) {
-                if (e.getCause() instanceof BindException) {
-                    logger.debug("UDP port {} already bound", port);
-                } else {
-                    logger.error("bind UDP port {} failed", port, e);
-                }
+        UdpPortManager.closeRemovedPorts(udpPorts);
+        udpFailures.keySet().retainAll(udpPorts);
+        Bootstrap bootstrap = new Bootstrap();
+        bootstrap.group(serverWorkerGroup)
+                .channel(NioDatagramChannel.class)
+                .option(ChannelOption.RCVBUF_ALLOCATOR,
+                        new FixedRecvByteBufAllocator(UdpMessageCodec.RECEIVE_BUFFER_SIZE))
+                .option(ChannelOption.SO_RCVBUF, UdpMessageCodec.RECEIVE_BUFFER_SIZE)
+                .option(ChannelOption.SO_SNDBUF, 65536)
+                .handler(new ChannelInitializer<DatagramChannel>() {
+                    @Override
+                    protected void initChannel(DatagramChannel ch) {
+                        ch.pipeline().addLast(new UserUdpChannelHandler());
+                    }
+                });
+        for (Integer port : udpPorts) {
+            if (port == null) {
+                continue;
             }
+            Channel current = UdpPortManager.getUserDatagramChannel(port);
+            if (current != null && current.isActive()) {
+                continue;
+            }
+            Channel channel = bindTunnel(bootstrap, port, "UDP", udpFailures);
+            if (channel != null) {
+                UdpPortManager.put(port, channel);
+            }
+        }
+    }
+
+    private Channel bindTunnel(AbstractBootstrap<?, ?> bootstrap, int port, String protocol,
+            Map<Integer, ListenerState> failures) {
+        if (port < 1 || port > 65535) {
+            failures.put(port, ListenerState.BIND_FAILED);
+            return null;
+        }
+        Throwable cause;
+        try {
+            ChannelFuture bind = bootstrap.bind(port).awaitUninterruptibly();
+            if (bind.isSuccess()) {
+                failures.remove(port);
+                logger.info("bind {} user port {}", protocol, port);
+                return bind.channel();
+            }
+            cause = bind.cause();
+        } catch (RuntimeException e) {
+            cause = e;
+        }
+        failures.put(port, cause instanceof BindException ? ListenerState.PORT_IN_USE : ListenerState.BIND_FAILED);
+        logger.warn("bind " + protocol + " user port " + port + " failed", cause);
+        return null;
+    }
+
+    public ListenerState getListenerState(Integer port, boolean udp) {
+        if (port == null) {
+            return ListenerState.NOT_LISTENING;
+        }
+        synchronized (ProxyConfig.getInstance()) {
+            Channel channel = udp ? UdpPortManager.getUserDatagramChannel(port) : tcpListeners.get(port);
+            if (channel != null && channel.isActive()) {
+                return ListenerState.LISTENING;
+            }
+            ListenerState failure = (udp ? udpFailures : tcpFailures).get(port);
+            return failure == null ? ListenerState.NOT_LISTENING : failure;
         }
     }
 
     @Override
     public void onChanged() {
-        startUserPort();
-        startUdpUserPorts();
+        synchronized (ProxyConfig.getInstance()) {
+            startUserPort();
+            startUdpUserPorts();
+        }
     }
 
     @Override
     public void stop() {
-        UdpSessionManager.shutdown();
         serverBossGroup.shutdownGracefully();
         serverWorkerGroup.shutdownGracefully();
     }
@@ -242,7 +304,8 @@ public class ProxyServerContainer implements Container, ConfigChangedListener {
     }
 
     public static void main(String[] args) {
-        ContainerHelper.start(Arrays.asList(new Container[] { new ProxyServerContainer(), new WebConfigContainer() }));
+        ProxyServerContainer proxyServer = new ProxyServerContainer();
+        ContainerHelper.start(Arrays.asList(new Container[] { proxyServer, new WebConfigContainer(proxyServer) }));
     }
 
 }

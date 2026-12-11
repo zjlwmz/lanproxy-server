@@ -1,61 +1,127 @@
-<div class="layui-tab layui-tab-brief">
-    <ul class="layui-tab-title site-demo-title">
-        <li class="layui-this i18n-new-proxy"></li>
-    </ul>
-    <div class="main-content">
-      <div class="layui-form-item">
-	    <label class="layui-form-label i18n-lan-name"></label>
-	    <div class="layui-input-block">
-	      <input type="text" name="name" autocomplete="off" placeholder="" class="layui-input">
-	    </div>
-	  </div>
-	  <div class="layui-form-item">
-        <label class="layui-form-label i18n-lan-inetport"></label>
-        <div class="layui-input-block">
-          <input type="text" name="inetPort" autocomplete="off" placeholder="" class="layui-input">
+<section class="workspace-page" id="new-tunnel-form">
+    <header class="page-heading">
+        <div>
+            <h1 data-i18n="lan.addnewconfig"></h1>
+            <p data-i18n="console.tunnel_form_description"></p>
         </div>
-      </div>
-      <div class="layui-form-item">
-        <label class="layui-form-label i18n-lan-ip"></label>
-        <div class="layui-input-block">
-          <input type="text" name="lan" autocomplete="off" placeholder="" class="layui-input">
+    </header>
+    <form class="panel form-card" id="tunnel-fields">
+        <div class="form-fields">
+            <div class="form-field">
+                <label for="tunnel-name" data-i18n="lan.name"></label>
+                <input id="tunnel-name" type="text" name="name" autocomplete="off" class="layui-input" required>
+            </div>
+            <div class="form-field">
+                <label for="tunnel-protocol" data-i18n="lan.protocol"></label>
+                <select id="tunnel-protocol" name="protocol">
+                    <option value="tcp">TCP</option>
+                    <option value="udp">UDP</option>
+                </select>
+            </div>
+            <div class="form-field">
+                <label for="tunnel-port" data-i18n="lan.inetport"></label>
+                <div class="form-inline">
+                    <input id="tunnel-port" type="text" inputmode="numeric" maxlength="5" name="inetPort"
+                           autocomplete="off" class="layui-input mono-input" required>
+                        <button type="button" class="layui-btn layui-btn-primary choose-port" data-i18n="ports.choose"></button>
+                        <button type="button" class="layui-btn layui-btn-primary generate-port" data-i18n="ports.generate"></button>
+                </div>
+            </div>
+            <div class="form-field">
+                <label for="tunnel-target" data-i18n="lan.ip"></label>
+                <input id="tunnel-target" type="text" name="lan" autocomplete="off" placeholder="127.0.0.1:8080"
+                       aria-describedby="tunnel-target-help" class="layui-input mono-input" required>
+                <p class="field-help" id="tunnel-target-help" data-i18n="console.target_help"></p>
+            </div>
         </div>
-      </div>
-      <div class="layui-form-item">
-        <label class="layui-form-label i18n-lan-protocol"></label>
-        <div class="layui-input-block">
-          <select name="protocol" lay-filter="protocol">
-            <option value="tcp">TCP</option>
-            <option value="udp">UDP</option>
-          </select>
+        <div class="form-actions">
+            <button type="submit" class="layui-btn add" data-i18n="public.submit"></button>
+            <button type="button" class="layui-btn layui-btn-primary back" data-i18n="public.back"></button>
         </div>
-      </div>
-       <div class="layui-form-item">
-	    <div class="layui-input-block">
-	      <button class="layui-btn add"></button>
-	      <button class="layui-btn layui-btn-primary back"></button>
-	    </div>
-	  </div>
-    </div>
-</div>
+    </form>
+</section>
 <script>
-layui.use(['form'], function(){
-    var form = layui.form;
-    form.render('select');
-});
-$(".i18n-new-proxy").html($.i18n.prop('lan.addnewconfig'));
-$(".i18n-lan-name").html($.i18n.prop('lan.name'));
-$(".i18n-lan-inetport").html($.i18n.prop('lan.inetport'));
-$(".i18n-lan-ip").html($.i18n.prop('lan.ip'));
-$(".i18n-lan-protocol").html($.i18n.prop('lan.protocol'));
-$("input[name='inetPort']").attr("placeholder", $.i18n.prop('lan.inetport.placeholder'));
-$("input[name='lan']").attr("placeholder", $.i18n.prop('lan.ip.placeholder'));
-$(".add").html($.i18n.prop('public.submit'));
-$(".back").html($.i18n.prop('public.back'));
-$(".add").click(function(){
+(function () {
+    var form = $("#new-tunnel-form");
+    var portInput = form.find("input[name='inetPort']");
+    var protocolInput = form.find("select[name='protocol']");
+    var generate = form.find(".generate-port");
+    var generationRequest;
+
+    function cancelGeneration() {
+        if (generationRequest) {
+            generationRequest.abort();
+        }
+    }
+
+    form.find(".choose-port").text($.i18n.prop("ports.choose")).on("click", function () {
+        cancelGeneration();
+        var grid;
+        layer.open({
+            type: 1,
+            title: $.i18n.prop("ports.title"),
+            area: [Math.min(760, window.innerWidth - 24) + "px", Math.min(620, window.innerHeight - 32) + "px"],
+            content: '<div class="port-picker-content"></div>',
+            success: function (layerElement, index) {
+                grid = createPortStatusGrid({
+                    port: portInput.val(),
+                    protocol: protocolInput.val() || "tcp",
+                    selectPort: function (port) {
+                        portInput.val(port);
+                        layer.close(index);
+                        portInput.focus();
+                    }
+                });
+                layerElement.find(".port-picker-content").append(grid);
+            },
+            end: function () {
+                if (grid) grid.trigger("portstatus:dispose");
+            }
+        });
+    });
+
+    generate.text($.i18n.prop("ports.generate")).on("click", function () {
+        if (generationRequest) return;
+        var protocol = protocolInput.val() || "tcp";
+        generate.prop("disabled", true);
+        generationRequest = $.ajax({
+            url: "/config/ports/status",
+            type: "POST",
+            contentType: "application/json; charset=utf-8",
+            dataType: "json",
+            timeout: 10000,
+            data: JSON.stringify({protocol: protocol, random: true})
+        }).done(function (response) {
+            if (!$.contains(document, form[0]) || protocol !== protocolInput.val()) return;
+            if (response.code !== 20000 || !response.data) {
+                layer.alert($.i18n.prop("ports.error"));
+            } else if (typeof response.data.port === "number") {
+                portInput.val(response.data.port).focus();
+            } else {
+                layer.alert($.i18n.prop("ports.no_free"));
+            }
+        }).fail(function (xhr, status) {
+            if (status === "abort" || !$.contains(document, form[0])) return;
+            if (xhr.status === 401) {
+                window.location.href = "/";
+                return;
+            }
+            layer.alert($.i18n.prop("ports.error"));
+        }).always(function () {
+            generationRequest = null;
+            generate.prop("disabled", false);
+        });
+    });
+    portInput.on("input", cancelGeneration);
+    protocolInput.on("change", cancelGeneration);
+}());
+$("#tunnel-fields").on("submit", function (event) {
+    event.preventDefault();
+    var submit = $(this).find("[type=submit]");
+    if (submit.prop("disabled")) return;
     var name = $("input[name='name']").val();
     if(name == ""){
-    	layer.alert($.i18n.prop('lan.notice.inputname'), {title:"Tips"});
+        layer.alert($.i18n.prop('lan.notice.inputname'), {title:$.i18n.prop("public.tips")});
     	return;
     }
     var inetPort = $("input[name='inetPort']").val();
@@ -81,21 +147,24 @@ $(".add").click(function(){
     var protocol = $("select[name='protocol']").val();
     if(!protocol) protocol = "tcp";
 
-    clientList[clientIndex].proxyMappings.push({
+    var updatedClients = $.extend(true, [], clientList);
+    updatedClients[clientIndex].proxyMappings.push({
     	name:name,
     	inetPort:inetPort,
     	lan:lan,
     	protocol:protocol
     });
 
-    api_invoke("/config/update", clientList, function(data) {
+    submit.prop("disabled", true);
+    api_invoke("/config/update", updatedClients, function(data) {
         if (data.code == 20000) {
-            layer.alert($.i18n.prop('public.notice.addsuccess'), {title:"Tips"}, function(index){
+            setClientConfig(updatedClients);
+            layer.alert($.i18n.prop('lan.status.saved'), {title:"Tips"}, function(index){
                 layer.close(index);
                 load_page("html/lan/list.html");
             }); 
         }
-    });
+    }).always(function () { submit.prop("disabled", false); });
 });
 
 $(".back").click(function(){

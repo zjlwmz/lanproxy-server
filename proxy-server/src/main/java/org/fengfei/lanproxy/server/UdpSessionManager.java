@@ -1,160 +1,105 @@
 package org.fengfei.lanproxy.server;
 
 import java.net.InetSocketAddress;
+import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+/** Routes UDP replies to the public sender that opened the session. */
+public final class UdpSessionManager {
+    private static final long TIMEOUT = TimeUnit.SECONDS.toNanos(60);
+    private static final int MAX_SESSIONS = 4096;
+    private static final Map<String, SessionInfo> sessions =
+            new LinkedHashMap<String, SessionInfo>(16, 0.75f, true);
+    private static final Map<String, SessionInfo> sessionsById = new HashMap<String, SessionInfo>();
 
-/**
- * Server 端 UDP 会话管理器。
- * UDP 无连接，用 NAT 表维护 (inetPort + 用户源地址) → 会话 映射。
- * 60s 无数据的会话自动清理。
- */
-public class UdpSessionManager {
+    private UdpSessionManager() {
+    }
 
-    private static Logger logger = LoggerFactory.getLogger(UdpSessionManager.class);
-
-    /** 会话超时时间（毫秒） */
-    private static final long SESSION_TIMEOUT_MS = 60L * 1000L;
-
-    /** 最大会话数，超限 LRU 驱逐 */
-    private static final int MAX_SESSION = 4096;
-
-    private static final AtomicLong userIdProducer = new AtomicLong(0);
-
-    /**
-     * key = inetPort + "|" + userHostAddress + ":" + userPort
-     * value = SessionInfo
-     */
-    private static Map<String, SessionInfo> sessions = new ConcurrentHashMap<String, SessionInfo>();
-
-    /** userId 反向索引 */
-    private static Map<String, SessionInfo> userIdIndex = new ConcurrentHashMap<String, SessionInfo>();
-
-    /** 定时清理过期会话 */
-    private static ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor();
-
-    static {
-        cleaner.scheduleAtFixedRate(new Runnable() {
-            @Override
-            public void run() {
-                long now = System.currentTimeMillis();
-                Iterator<Map.Entry<String, SessionInfo>> it = sessions.entrySet().iterator();
-                while (it.hasNext()) {
-                    Map.Entry<String, SessionInfo> e = it.next();
-                    if (now - e.getValue().lastActiveTime > SESSION_TIMEOUT_MS) {
-                        logger.debug("udp session timeout, remove {}", e.getKey());
-                        userIdIndex.remove(e.getValue().userId);
-                        it.remove();
-                    }
-                }
+    public static synchronized SessionInfo getOrCreate(int inetPort, InetSocketAddress sender,
+            UdpClientRegistration registration, String lanInfo) {
+        String key = inetPort + "|" + sender;
+        long now = System.nanoTime();
+        SessionInfo existing = sessions.get(key);
+        if (existing != null) {
+            if (existing.registration == registration && existing.lanInfo.equals(lanInfo)
+                    && now - existing.lastActiveTime < TIMEOUT) {
+                existing.lastActiveTime = now;
+                return existing;
             }
-        }, SESSION_TIMEOUT_MS, SESSION_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-    }
-
-    /** 生成新的 userId */
-    public static String newUserId() {
-        return String.valueOf(userIdProducer.incrementAndGet());
-    }
-
-    /** 构造会话 key */
-    public static String sessionKey(int inetPort, InetSocketAddress userAddr) {
-        return inetPort + "|" + userAddr.getAddress().getHostAddress() + ":" + userAddr.getPort();
-    }
-
-    /**
-     * 获取或创建会话。
-     * 超过最大会话数时驱逐最旧的。
-     */
-    public static SessionInfo getOrCreate(String sessionKey, int inetPort, InetSocketAddress userAddr,
-                                          String clientKey, String lanInfo) {
-        SessionInfo session = sessions.get(sessionKey);
-        if (session != null) {
-            session.lastActiveTime = System.currentTimeMillis();
-            return session;
+            sessions.remove(key);
+            sessionsById.remove(existing.userId);
         }
-
-        // 超限驱逐
-        while (sessions.size() >= MAX_SESSION) {
-            SessionInfo oldest = null;
-            String oldestKey = null;
-            for (Map.Entry<String, SessionInfo> e : sessions.entrySet()) {
-                if (oldest == null || e.getValue().lastActiveTime < oldest.lastActiveTime) {
-                    oldest = e.getValue();
-                    oldestKey = e.getKey();
-                }
-            }
-            if (oldestKey != null) {
-                sessions.remove(oldestKey);
-                logger.debug("udp session LRU evict {}", oldestKey);
-            }
+        if (sessions.size() >= MAX_SESSIONS) {
+            Iterator<SessionInfo> oldest = sessions.values().iterator();
+            sessionsById.remove(oldest.next().userId);
+            oldest.remove();
         }
-
-        String userId = newUserId();
-        session = new SessionInfo(userId, inetPort, userAddr, clientKey, lanInfo);
-        sessions.put(sessionKey, session);
-        userIdIndex.put(userId, session);
-        logger.debug("udp session create {}, userId={}", sessionKey, userId);
+        SessionInfo session = new SessionInfo(key, inetPort, sender, registration, lanInfo, now);
+        sessions.put(key, session);
+        sessionsById.put(session.userId, session);
         return session;
     }
 
-    /** 获取已有会话（无则返回 null） */
-    public static SessionInfo get(String sessionKey) {
-        SessionInfo s = sessions.get(sessionKey);
-        if (s != null) {
-            s.lastActiveTime = System.currentTimeMillis();
+    public static synchronized SessionInfo getByUserId(String userId, UdpClientRegistration registration) {
+        SessionInfo session = sessionsById.get(userId);
+        long now = System.nanoTime();
+        if (session == null || session.registration != registration || now - session.lastActiveTime >= TIMEOUT) {
+            return null;
         }
-        return s;
+        session.lastActiveTime = now;
+        sessions.get(session.key); // Move the session to the end of the access-ordered map.
+        return session;
     }
 
-    /** 通过 userId 反向查 */
-    public static SessionInfo getByUserId(String userId) {
-        SessionInfo s = userIdIndex.get(userId);
-        if (s != null) {
-            s.lastActiveTime = System.currentTimeMillis();
-        }
-        return s;
-    }
-
-    /** 移除会话 */
-    public static void remove(String sessionKey) {
-        SessionInfo s = sessions.remove(sessionKey);
-        if (s != null) {
-            userIdIndex.remove(s.userId);
+    public static synchronized void expireIdleSessions() {
+        long now = System.nanoTime();
+        Iterator<SessionInfo> iterator = sessions.values().iterator();
+        while (iterator.hasNext()) {
+            SessionInfo session = iterator.next();
+            if (now - session.lastActiveTime >= TIMEOUT) {
+                sessionsById.remove(session.userId);
+                iterator.remove();
+            }
         }
     }
 
-    /** 关闭清理线程（Server 停止时调用） */
-    public static void shutdown() {
-        cleaner.shutdown();
+    public static synchronized void removePort(int inetPort) {
+        Iterator<SessionInfo> iterator = sessions.values().iterator();
+        while (iterator.hasNext()) {
+            SessionInfo session = iterator.next();
+            if (session.inetPort == inetPort) {
+                sessionsById.remove(session.userId);
+                iterator.remove();
+            }
+        }
+    }
+
+    public static synchronized void clear() {
         sessions.clear();
-        userIdIndex.clear();
+        sessionsById.clear();
     }
 
-    /** UDP 会话信息 */
-    public static class SessionInfo {
-        public final String userId;
+    public static final class SessionInfo {
+        public final String userId = UUID.randomUUID().toString();
         public final int inetPort;
-        public final InetSocketAddress userAddress;     // 外网用户地址
-        public final String clientKey;                     // 对应 Client
-        public final String lanInfo;                       // 内网服务地址 "ip:port"
-        public volatile long lastActiveTime;
+        public final InetSocketAddress userAddress;
+        public final UdpClientRegistration registration;
+        public final String lanInfo;
+        private final String key;
+        private long lastActiveTime;
 
-        public SessionInfo(String userId, int inetPort, InetSocketAddress userAddress,
-                           String clientKey, String lanInfo) {
-            this.userId = userId;
+        private SessionInfo(String key, int inetPort, InetSocketAddress userAddress,
+                UdpClientRegistration registration, String lanInfo, long now) {
+            this.key = key;
             this.inetPort = inetPort;
             this.userAddress = userAddress;
-            this.clientKey = clientKey;
+            this.registration = registration;
             this.lanInfo = lanInfo;
-            this.lastActiveTime = System.currentTimeMillis();
+            this.lastActiveTime = now;
         }
     }
 }

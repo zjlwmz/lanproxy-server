@@ -1,0 +1,73 @@
+.port-status {
+    padding: clamp(15px, 2.5vw, 24px);
+}
+
+.port-status-toolbar, .port-status-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 15px;
+}
+
+.port-status-toolbar {
+    padding-bottom: 13px;
+    border-bottom: 1px solid var(--line-quiet);
+}
+
+.port-status-toolbar .port-status-toolbar {
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.port-status-toolbar select, .port-status-toolbar input { width: 110px; }
+.port-status-range { color: var(--muted); font: 12px var(--mono); margin-left: 3px; }
+.port-status-notice, .port-status-tip { margin: 0 0 12px; color: var(--muted); }
+.port-status-notice:empty { display: none; }
+
+.port-status-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(63px, 1fr));
+    gap: 7px;
+}
+
+.port-status-cell, .port-status-legend span {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border: 1px solid;
+    border-radius: 7px;
+    line-height: 1.3;
+}
+
+.port-status-cell {
+    min-height: 34px;
+    padding: 6px 4px;
+    font: 600 12px/1.2 var(--mono);
+    font-variant-numeric: tabular-nums;
+}
+
+.port-status-legend span { min-height: 25px; padding: 3px 8px; font-size: 12px; }
+.port-status-legend .port-status-count { min-height: 0; padding: 0; border: 0; font: 12px var(--mono); }
+.port-status-legend span[data-total]::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+button.port-status-cell { cursor: pointer; }
+button.port-status-cell:hover { filter: brightness(1.12); }
+.port-status-free { color: var(--green); background: var(--green-wash); border-color: var(--green-line); }
+.port-status-occupied { color: var(--rose); background: var(--rose-wash); border-color: var(--rose-line); }
+.port-status-unknown { color: var(--muted); background: var(--slate-wash); border-color: var(--line); }
+.port-status-legend .port-status-free { border-color: var(--green-line); }
+.port-status-legend .port-status-occupied { border-color: var(--rose-line); }
+.port-status-legend .port-status-unknown { border-color: var(--line); }
+
+@media (max-width: 460px) {
+    .port-status-grid { grid-template-columns: repeat(auto-fill, minmax(53px, 1fr)); gap: 5px; }
+}

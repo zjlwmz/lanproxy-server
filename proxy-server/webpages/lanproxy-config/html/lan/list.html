@@ -1,64 +1,95 @@
-<div class="layui-tab layui-tab-brief">
-	<ul class="layui-tab-title site-demo-title">
-		<li class="layui-this tab-title"></li>
-	</ul>
-	<div class="main-content"></div>
-	<div class="layui-input-block" style="float: left; margin-left: 15px;">
-		<button class="layui-btn mapping-add"></button>
-	</div>
-</div>
+<section class="workspace-page" id="tunnel-list">
+    <header class="page-heading">
+        <div>
+            <p class="page-context client-context"></p>
+            <h1 data-i18n="lan.proxyconfig"></h1>
+            <p data-i18n="console.tunnels_description"></p>
+        </div>
+        <div class="page-actions">
+            <button type="button" class="layui-btn layui-btn-primary back" data-i18n="client.list"></button>
+            <button type="button" class="layui-btn mapping-add" data-i18n="lan.addnewconfig"></button>
+        </div>
+    </header>
+    <section class="panel" aria-labelledby="tunnel-table-title">
+        <header class="panel-toolbar">
+            <h2 id="tunnel-table-title" data-i18n="console.tunnel_table"></h2>
+            <div class="toolbar-controls">
+                <span class="layui-badge layui-bg-gray client-connection-status" role="status"></span>
+                <button type="button" class="layui-btn layui-btn-primary refresh-tunnel-status"></button>
+            </div>
+        </header>
+        <div class="tunnel-mappings"></div>
+    </section>
+</section>
 <script id="mapping-tpl" type="text/html">
-<table class="layui-table" lay-skin="line">
+<div class="table-scroll" tabindex="0" role="region" aria-labelledby="tunnel-table-title">
+<table class="layui-table tunnel-table">
     <thead>
         <tr>
             <th class="i18n-lan-name"></th>
             <th class="i18n-lan-inetport"></th>
             <th class="i18n-lan-ip"></th>
             <th class="i18n-lan-protocol"></th>
+            <th class="i18n-lan-service"></th>
             <th class="i18n-lan-options"></th>
         </tr>
     </thead>
     <tbody>
     <%for(var i = 0; i < data.length; i++) {%>
         <tr>
-            <td><%:=data[i].name%></td>
-            <td><%:=data[i].inetPort%></td>
-            <td><%:=data[i].lan%></td>
+            <td class="entity-name"><%:=data[i].name%></td>
             <td>
-                <% var proto = data[i].protocol || 'tcp'; %>
+                <span class="number-cell"><%:=data[i].inetPort%></span>
+                <span class="layui-badge layui-bg-gray tunnel-listener-status" data-index="<%:=i%>" style="display:none"></span>
+            </td>
+            <td class="mono"><%:=data[i].lan%></td>
+            <td>
+                <% var proto = (data[i].protocol || 'tcp').toLowerCase(); %>
                 <% if(proto === 'udp') { %>
                 <span class="layui-badge layui-bg-blue">UDP</span>
                 <% } else { %>
                 <span class="layui-badge layui-bg-green">TCP</span>
                 <% } %>
             </td>
-            <td>
-              <a data-index="<%:=i%>" class="layui-btn layui-btn-mini mapping-edit"></a>
-              <a data-index="<%:=i%>" class="layui-btn layui-btn-danger layui-btn-mini mapping-delete"></a>
+            <td class="tunnel-service">
+                <% if(proto === 'tcp') { %>
+                <span class="layui-badge layui-bg-gray tunnel-service-status" role="status"><%:= $.i18n.prop('lan.status.probe_untested') %></span>
+                <button type="button" data-index="<%:=i%>" class="layui-btn layui-btn-primary layui-btn-mini tunnel-check"><%:= $.i18n.prop('lan.status.probe_button') %></button>
+                <div><small class="tunnel-checked-at"></small></div>
+                <% } else { %>
+                <span class="dim"><%:= $.i18n.prop('lan.status.probe_tcp_only') %></span>
+                <% } %>
             </td>
+            <td><div class="table-actions">
+              <button type="button" data-index="<%:=i%>" class="layui-btn layui-btn-primary layui-btn-mini mapping-edit"></button>
+              <button type="button" data-index="<%:=i%>" class="layui-btn layui-btn-danger layui-btn-mini mapping-delete"></button>
+            </div></td>
         </tr>
     <%}%>
     </tbody>
 </table>
+</div>
 </script>
 <script>
-    $(".tab-title").html(clientList[clientIndex].name + " - " + $.i18n.prop('lan.proxyconfig'));
-    $(".mapping-add").html($.i18n.prop('lan.addnewconfig'));
-	var html = template($("#mapping-tpl").html(), {
-		data : clientList[clientIndex].proxyMappings
-	});
-	$(".main-content").html(html);
+(function () {
+    var client = clientList[clientIndex];
+    var root = $("#tunnel-list");
+    var refresh = root.find(".refresh-tunnel-status");
+    var connection = root.find(".client-connection-status");
+    var statusRequest = 0;
+    root.find(".client-context").text(client.name);
+    var mappings = client.proxyMappings || [];
+    var content = mappings.length ? template($("#mapping-tpl").html(), {data: mappings})
+        : $("<p>", {"class": "panel-state", role: "status"}).text($.i18n.prop("console.no_tunnels"));
+    root.find(".tunnel-mappings").append(content);
 	$(".i18n-lan-name").html($.i18n.prop('lan.name'));
 	$(".i18n-lan-inetport").html($.i18n.prop('lan.inetport'));
 	$(".i18n-lan-ip").html($.i18n.prop('lan.ip'));
 	$(".i18n-lan-protocol").html($.i18n.prop('lan.protocol'));
+	root.find(".i18n-lan-service").text($.i18n.prop("lan.status.service"));
 	$(".i18n-lan-options").html($.i18n.prop('public.options'));
 	$(".mapping-edit").html($.i18n.prop('public.edit'));
 	$(".mapping-delete").html($.i18n.prop('public.delete'));
-	$(".mapping-config").click(function() {
-		window.clientIndex = $(this).attr("data-index");
-		load_page("html/lan/list.html");
-	});
 	$(".mapping-edit").click(function() {
 		window.mappingIndex = $(this).attr("data-index");
 		load_page("html/lan/edit.html");
@@ -70,11 +101,13 @@
             btn : [ $.i18n.prop('public.ok'), $.i18n.prop('public.cancel') ]
         }, function(i) {
 			layer.close(i);
-			clientList[clientIndex].proxyMappings.splice(mappingIndex, 1);
-			api_invoke("/config/update", clientList, function(data) {
+			var updatedClients = $.extend(true, [], clientList);
+			updatedClients[clientIndex].proxyMappings.splice(mappingIndex, 1);
+			api_invoke("/config/update", updatedClients, function(data) {
 				if (data.code != 20000) {
 					layer.alert(data.message);
 				} else {
+					setClientConfig(updatedClients);
 					load_page("html/lan/list.html");
 				}
 			})
@@ -87,4 +120,116 @@
 	$(".mapping-add").click(function() {
 		load_page("html/lan/add.html");
 	});
+
+    function setBadge(badge, color, label, reason) {
+        badge.removeClass("layui-bg-green layui-bg-red layui-bg-gray")
+            .addClass("layui-bg-" + color)
+            .text($.i18n.prop("lan.status." + label));
+        if (reason) {
+            badge.append(document.createTextNode(" · " + $.i18n.prop("lan.status." + reason)));
+        }
+    }
+
+    function showUnavailable() {
+        setBadge(connection, "gray", "unavailable");
+        root.find(".tunnel-listener-status").hide();
+    }
+
+    function readStatus() {
+        var revision = ++statusRequest;
+        refresh.prop("disabled", true);
+        $.ajax({
+            url: "/config/tunnels/status",
+            type: "POST",
+            contentType: "application/json; charset=utf-8",
+            dataType: "json",
+            timeout: 10000,
+            data: JSON.stringify({clientKey: client.clientKey})
+        }).done(function (response) {
+            if (revision !== statusRequest || !$.contains(document, root[0])) return;
+            if (response.code !== 20000 || !response.data || !Array.isArray(response.data.tunnels)) {
+                showUnavailable();
+                return;
+            }
+            setBadge(connection, response.data.clientOnline ? "green" : "gray",
+                response.data.clientOnline ? "online" : "offline");
+            var tunnels = {};
+            $.each(response.data.tunnels, function (_, entry) {
+                tunnels[entry.port + "/" + entry.protocol] = entry;
+            });
+            root.find(".tunnel-listener-status").each(function () {
+                var badge = $(this);
+                var mapping = client.proxyMappings[Number(badge.attr("data-index"))];
+                var protocol = (mapping.protocol || "tcp").toLowerCase();
+                var entry = tunnels[Number(mapping.inetPort) + "/" + protocol];
+                if (entry && entry.status === "bind_failed") {
+                    setBadge(badge, "red", "public_bind_failed",
+                        entry.reason === "port_in_use" ? "port_in_use" : "bind_error");
+                    badge.show();
+                } else if (entry && entry.status === "not_listening") {
+                    setBadge(badge, "gray", "public_not_listening");
+                    badge.show();
+                } else {
+                    badge.hide();
+                }
+            });
+        }).fail(function (xhr) {
+            if (revision !== statusRequest || !$.contains(document, root[0])) return;
+            if (xhr.status === 401) {
+                location.href = "/";
+                return;
+            }
+            showUnavailable();
+        }).always(function () {
+            if (revision === statusRequest) refresh.prop("disabled", false);
+        });
+    }
+
+    root.find(".tunnel-check").on("click", function () {
+        var button = $(this);
+        var mapping = client.proxyMappings[Number(button.attr("data-index"))];
+        var service = button.closest(".tunnel-service");
+        var badge = service.find(".tunnel-service-status");
+        var checkedAt = service.find(".tunnel-checked-at");
+        var colors = {reachable: "green", unreachable: "red", timeout: "red", offline: "gray", error: "gray"};
+
+        button.prop("disabled", true);
+        checkedAt.empty();
+        setBadge(badge, "gray", "probe_checking");
+        $.ajax({
+            url: "/config/tunnels/check",
+            type: "POST",
+            contentType: "application/json; charset=utf-8",
+            dataType: "json",
+            timeout: 12000,
+            data: JSON.stringify({
+                clientKey: client.clientKey,
+                port: Number(mapping.inetPort),
+                expectedTarget: mapping.lan
+            })
+        }).done(function (response) {
+            if (!$.contains(document, root[0])) return;
+            var result = response.data;
+            if (response.code !== 20000 || !result || !Object.prototype.hasOwnProperty.call(colors, result.status)) {
+                setBadge(badge, "gray", "probe_error");
+                return;
+            }
+            setBadge(badge, colors[result.status], "probe_" + result.status);
+            checkedAt.text($.i18n.prop("lan.status.probe_checked_at") + " " + new Date(result.checkedAt).toLocaleString());
+        }).fail(function (xhr) {
+            if (!$.contains(document, root[0])) return;
+            if (xhr.status === 401) {
+                location.href = "/";
+                return;
+            }
+            setBadge(badge, "gray", xhr.status === 404 ? "probe_config_changed" : "probe_error");
+        }).always(function () {
+            button.prop("disabled", false);
+        });
+    });
+
+    setBadge(connection, "gray", "loading");
+    refresh.text($.i18n.prop("lan.status.refresh")).on("click", readStatus);
+    readStatus();
+}());
 </script>
