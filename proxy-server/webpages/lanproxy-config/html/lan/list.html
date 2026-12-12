@@ -72,7 +72,9 @@
 </script>
 <script>
 (function () {
-    var client = clientList[clientIndex];
+    var base = clientConfigSnapshot();
+    var selectedIndex = Number(clientIndex);
+    var client = base.clients[selectedIndex];
     var root = $("#tunnel-list");
     var refresh = root.find(".refresh-tunnel-status");
     var connection = root.find(".client-connection-status");
@@ -101,16 +103,16 @@
             btn : [ $.i18n.prop('public.ok'), $.i18n.prop('public.cancel') ]
         }, function(i) {
 			layer.close(i);
-			var updatedClients = $.extend(true, [], clientList);
-			updatedClients[clientIndex].proxyMappings.splice(mappingIndex, 1);
-			api_invoke("/config/update", updatedClients, function(data) {
-				if (data.code != 20000) {
-					layer.alert(data.message);
-				} else {
-					setClientConfig(updatedClients);
-					load_page("html/lan/list.html");
-				}
-			})
+            var updatedClients = $.extend(true, [], base.clients);
+            updatedClients[selectedIndex].proxyMappings.splice(mappingIndex, 1);
+            saveClientConfig(base, updatedClients, function () {
+                if ($.contains(document, root[0])) load_page("html/lan/list.html");
+            }, function () {
+                layer.alert($.i18n.prop("console.config_conflict"), function (dialog) {
+                    layer.close(dialog);
+                    if ($.contains(document, root[0])) load_page("html/client/list.html");
+                });
+            });
 		});
 	});
 	$(".back").click(function() {

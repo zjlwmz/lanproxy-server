@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>LanProxy</title>
+    <script src="/lanproxy-config/console-preferences.js"></script>
+    <link rel="stylesheet" href="/lanproxy-config/console.css">
+    <link rel="stylesheet" href="mobile.css">
+    <script src="mobile.js" defer></script>
+</head>
+<body class="mobile-console">
+    <header class="mobile-header">
+        <div class="mobile-width header-content">
+            <div class="console-brand">
+                <span class="brand-mark" aria-hidden="true"><i></i></span>
+                <span class="brand-wordmark">LanProxy</span>
+            </div>
+            <div class="header-actions">
+                <a class="mobile-button" href="/lanproxy-config/" data-console-view="desktop" data-label="desktop"></a>
+                <button type="button" id="theme" class="mobile-button theme-button"></button>
+                <button type="button" id="logout" class="mobile-button" data-label="logout"></button>
+            </div>
+        </div>
+    </header>
+    <main id="workspace" class="mobile-width">
+        <p id="account-message" class="message error" role="alert" hidden></p>
+        <button type="button" id="back" class="mobile-button back-button" hidden><span aria-hidden="true">‹</span><span data-label="back"></span></button>
+        <div class="page-heading-mobile">
+            <div>
+                <h1 id="page-title" tabindex="-1"></h1>
+                <p id="page-description" class="muted"></p>
+            </div>
+            <button type="button" id="refresh" class="mobile-button refresh-button" data-label="refresh"></button>
+        </div>
+        <div id="port-controls" class="protocol-switch" role="group" hidden>
+            <button type="button" data-protocol="tcp" aria-pressed="true">TCP</button>
+            <button type="button" data-protocol="udp" aria-pressed="false">UDP</button>
+        </div>
+        <p id="save-message" class="message" role="status" hidden></p>
+        <p id="view-message" class="message" role="status" hidden></p>
+        <div id="view-content"></div>
+    </main>
+    <nav class="mobile-nav">
+        <div class="mobile-width nav-items">
+            <button type="button" data-view="clients" aria-current="page"><span class="nav-symbol symbol-clients" aria-hidden="true"></span><span data-label="clients"></span></button>
+            <button type="button" data-view="ports"><span class="nav-symbol symbol-ports" aria-hidden="true"></span><span data-label="ports"></span></button>
+            <button type="button" data-view="traffic"><span class="nav-symbol symbol-traffic" aria-hidden="true"></span><span data-label="traffic"></span></button>
+        </div>
+    </nav>
+    <dialog id="port-dialog" class="mobile-dialog" aria-labelledby="port-dialog-title" aria-describedby="port-dialog-description">
+        <h2 id="port-dialog-title"></h2>
+        <p id="port-dialog-description"></p>
+        <form method="dialog">
+            <button type="submit" class="mobile-button" data-label="close"></button>
+        </form>
+    </dialog>
+    <dialog id="config-dialog" class="mobile-dialog" aria-labelledby="config-title">
+        <form id="config-form">
+            <h2 id="config-title"></h2>
+            <div id="config-fields"></div>
+            <p id="config-message" class="message" role="status" hidden></p>
+            <div class="dialog-actions">
+                <button type="button" id="config-reload" class="mobile-button" data-label="reloadConfig" hidden></button>
+                <button type="button" id="config-cancel" class="mobile-button" data-label="cancel"></button>
+                <button type="submit" id="config-submit" class="mobile-button primary-button"></button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="picker-dialog" class="mobile-dialog" aria-labelledby="picker-title">
+        <header class="picker-heading">
+            <h2 id="picker-title"></h2>
+            <button type="button" id="picker-close" class="mobile-button" data-label="close"></button>
+        </header>
+        <p id="picker-message" class="message" role="status" hidden></p>
+        <div id="picker-content"></div>
+    </dialog>
+</body>
+</html>

@@ -13,6 +13,7 @@ public class ResponseInfo implements Serializable {
     public static final int CODE_UNAUTHORIZED = 40100;
 
     public static final int CODE_API_NOT_FOUND = 40400;
+    public static final int CODE_CONFIG_CONFLICT = 40900;
 
     public static final int CODE_SYSTEM_ERROR = 50000;
 
@@ -23,6 +24,7 @@ public class ResponseInfo implements Serializable {
     private String message;
 
     private Object data;
+    private String revision;
 
     public static ResponseInfo build(int code, String message, Object data) {
         return new ResponseInfo(code, message, data);
@@ -34,6 +36,12 @@ public class ResponseInfo implements Serializable {
 
     public static ResponseInfo build(Object data) {
         return new ResponseInfo(data);
+    }
+
+    public static ResponseInfo withRevision(Object data, String revision) {
+        ResponseInfo response = build(data);
+        response.revision = revision;
+        return response;
     }
 
     private ResponseInfo(int code, String message, Object data) {

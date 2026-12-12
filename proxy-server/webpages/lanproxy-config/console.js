@@ -4,7 +4,7 @@ window.clientIndex = -1;
 var currentPage;
 var pageRequest;
 var pageRevision = 0;
-var clientConfigReady = false;
+var clientConfigRevision;
 var pageLabels = {
     "html/client/list.html": "menu.client.list",
     "html/client/add.html": "client.add",
@@ -26,6 +26,11 @@ function translateUi(root) {
     });
 }
 
+function showApiError(xhr) {
+    var message = xhr.responseJSON && xhr.responseJSON.message || $.i18n.prop("console.error");
+    layer.alert($("<div>").text(message).html(), {title: $.i18n.prop("public.tips")});
+}
+
 function api_invoke(uri, params, callback, onError) {
     var mutating = uri === "/config/update" || uri === "/logout";
     var loading = mutating ? layer.load(1, {shade: [0.12, "#07101e"]}) : null;
@@ -37,8 +42,7 @@ function api_invoke(uri, params, callback, onError) {
         if (onError) {
             onError(xhr);
         } else {
-            var message = xhr.responseJSON && xhr.responseJSON.message || $.i18n.prop("console.error");
-            layer.alert($("<div>").text(message).html(), {title: $.i18n.prop("public.tips")});
+            showApiError(xhr);
         }
     }
 
@@ -100,10 +104,69 @@ function renderClientNav() {
     updateNavSelection();
 }
 
-function setClientConfig(clients) {
+function setClientConfig(clients, revision) {
+    var active = clientList[clientIndex];
     clientList = clients;
-    clientConfigReady = true;
+    clientConfigRevision = revision;
+    clientIndex = active ? clients.findIndex(function (client) { return client.clientKey === active.clientKey; }) : -1;
     renderClientNav();
+}
+
+function clientConfigSnapshot() {
+    return {clients: clientList, revision: clientConfigRevision};
+}
+
+function saveClientConfig(base, clients, done, conflict) {
+    return api_invoke("/config/update", {revision: base.revision, clients: clients}, function (response) {
+        setClientConfig(clients, response.revision);
+        done();
+    }, function (xhr) {
+        if (xhr.status === 409 || (xhr.responseJSON && xhr.responseJSON.code === 40900)) {
+            if (conflict) conflict();
+            else layer.alert($.i18n.prop("console.config_conflict"));
+        } else {
+            showApiError(xhr);
+        }
+    });
+}
+
+function createConfigDraft(form, describeCurrent) {
+    var base = clientConfigSnapshot();
+    var submit = form.find("[type=submit]");
+    var notice = $("<div>", {"class": "config-recovery", hidden: true});
+    var status = $("<p>", {role: "status"}).appendTo(notice);
+    var reload = $("<button>", {type: "button", "class": "layui-btn layui-btn-primary",
+        text: $.i18n.prop("console.reload_config")}).appendTo(notice);
+    form.find(".form-actions").before(notice);
+    reload.on("click", function () {
+        reload.prop("disabled", true);
+        api_invoke("/config/detail", {}, function (response) {
+            if (!$.contains(document, form[0])) return;
+            setClientConfig(response.data, response.revision);
+            var current = describeCurrent(response.data);
+            if (current === null) {
+                status.text($.i18n.prop("console.config_removed"));
+                reload.prop("hidden", false);
+                return;
+            }
+            base = clientConfigSnapshot();
+            status.text([$.i18n.prop("console.config_review"), current].filter(Boolean).join(" "));
+            reload.prop("hidden", true);
+            submit.prop("disabled", false);
+        }).always(function () { reload.prop("disabled", false); });
+    });
+    return {
+        snapshot: function () { return base && base.revision ? base : null; },
+        conflict: function () {
+            if (!$.contains(document, form[0])) return;
+            base = null;
+            submit.prop("disabled", true);
+            status.text($.i18n.prop("console.config_conflict"));
+            reload.prop("hidden", false);
+            notice.prop("hidden", false);
+            reload.focus();
+        }
+    };
 }
 
 function mountClientForm(editing) {
@@ -111,17 +174,29 @@ function mountClientForm(editing) {
     var key = form.find("[name=clientKey]");
     var name = form.find("[name=name]");
     var submit = form.find("[type=submit]");
-    var index = Number(clientIndex);
+    var existing = editing ? clientList[clientIndex] : null;
+    var draft;
+
+    function prepare() {
+        draft = createConfigDraft(form, function (clients) {
+            if (!editing) return "";
+            var client = clients.find(function (item) { return item.clientKey === existing.clientKey; });
+            return client ? $.i18n.prop("client.name") + " · " + (client.name || "—") : null;
+        });
+    }
 
     if (editing) {
-        name.val(clientList[index].name);
-        key.val(clientList[index].clientKey);
+        name.val(existing.name);
+        key.val(existing.clientKey);
     }
-    if (!clientConfigReady) {
+    if (clientConfigRevision) {
+        prepare();
+    } else {
         submit.prop("disabled", true);
         api_invoke("/config/detail", {}, function (response) {
             if (!$.contains(document, form[0])) return;
-            setClientConfig(response.data);
+            setClientConfig(response.data, response.revision);
+            prepare();
             submit.prop("disabled", false);
         });
     }
@@ -137,26 +212,82 @@ function mountClientForm(editing) {
     form.find(".back").on("click", function () { load_page("html/client/list.html"); });
     form.on("submit", function (event) {
         event.preventDefault();
-        if (!clientConfigReady || submit.prop("disabled")) return;
+        var base = draft && draft.snapshot();
+        if (!base || submit.prop("disabled")) return;
         var values = {name: $.trim(name.val()), clientKey: $.trim(key.val())};
         if (!values.name || !values.clientKey) {
             layer.alert($.i18n.prop(values.name ? "client.notice.inputkey" : "client.notice.inputname"));
             return;
         }
-        var updated = $.extend(true, [], clientList);
+        var updated = $.extend(true, [], base.clients);
         if (editing) {
-            $.extend(updated[index], values);
+            var client = updated.find(function (item) { return item.clientKey === existing.clientKey; });
+            $.extend(client, values);
         } else {
             updated.push($.extend({proxyMappings: []}, values));
         }
         submit.prop("disabled", true);
-        api_invoke("/config/update", updated, function () {
-            setClientConfig(updated);
+        saveClientConfig(base, updated, function () {
             if (!$.contains(document, form[0])) return;
             load_page("html/client/list.html");
             layer.msg($.i18n.prop("lan.status.saved"));
-        }).always(function () { submit.prop("disabled", false); });
+        }, draft.conflict).always(function () { submit.prop("disabled", !draft.snapshot()); });
     });
+}
+
+function mountTunnelEditor(editing) {
+    var form = $("#tunnel-fields");
+    var submit = form.find("[type=submit]");
+    var clientKey = clientList[clientIndex].clientKey;
+    var original = editing ? clientList[clientIndex].proxyMappings[mappingIndex] : null;
+
+    function findClient(clients) {
+        return clients.find(function (client) { return client.clientKey === clientKey; });
+    }
+    function findMapping(client) {
+        return client.proxyMappings.findIndex(function (entry) { return entry.inetPort === original.inetPort; });
+    }
+    var draft = createConfigDraft(form, function (clients) {
+        var client = findClient(clients);
+        if (!client) return null;
+        if (!editing) return client.name || "";
+        var mapping = client.proxyMappings[findMapping(client)];
+        return mapping ? [mapping.name, mapping.inetPort, mapping.lan, (mapping.protocol || "tcp").toUpperCase()].join(" · ") : null;
+    });
+
+    if (original) {
+        form.find("[name=name]").val(original.name);
+        form.find("[name=inetPort]").val(original.inetPort);
+        form.find("[name=lan]").val(original.lan);
+        form.find("[name=protocol]").val((original.protocol || "tcp").toLowerCase());
+    }
+    form.on("submit", function (event) {
+        event.preventDefault();
+        var base = draft.snapshot();
+        if (!base || submit.prop("disabled")) return;
+        var name = $.trim(form.find("[name=name]").val());
+        var port = $.trim(form.find("[name=inetPort]").val());
+        var target = $.trim(form.find("[name=lan]").val());
+        var protocol = form.find("[name=protocol]").val() || "tcp";
+        var error = !name ? "lan.notice.inputname" : !check_port(port) ? "lan.notice.errorport"
+            : !check_lan(target) && (!original || target !== original.lan) ? "lan.notice.errorlan" : "";
+        if (error) {
+            layer.alert($.i18n.prop(error));
+            return;
+        }
+        var updated = $.extend(true, [], base.clients);
+        var client = findClient(updated);
+        var mapping = {name: name, inetPort: Number(port), lan: target, protocol: protocol};
+        if (editing) client.proxyMappings[findMapping(client)] = mapping;
+        else client.proxyMappings.push(mapping);
+        submit.prop("disabled", true);
+        saveClientConfig(base, updated, function () {
+            if (!$.contains(document, form[0])) return;
+            load_page("html/lan/list.html");
+            layer.msg($.i18n.prop("lan.status.saved"));
+        }, draft.conflict).always(function () { submit.prop("disabled", !draft.snapshot()); });
+    });
+    form.find(".back").on("click", function () { load_page("html/lan/list.html"); });
 }
 
 function load_page(url) {

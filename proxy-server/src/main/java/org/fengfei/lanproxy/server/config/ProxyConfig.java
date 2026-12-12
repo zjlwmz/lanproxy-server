@@ -1,18 +1,21 @@
 package org.fengfei.lanproxy.server.config;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.InputStream;
+import java.io.IOException;
 import java.io.Serializable;
-import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import org.fengfei.lanproxy.common.Config;
 import org.fengfei.lanproxy.common.JsonUtil;
@@ -72,6 +75,7 @@ public class ProxyConfig implements Serializable {
 
     /** 代理客户端，支持多个客户端 */
     private List<Client> clients;
+    private String revision = UUID.randomUUID().toString();
 
     /** 更新配置后保证在其他线程即时生效 */
     private static ProxyConfig instance = new ProxyConfig();;
@@ -117,7 +121,7 @@ public class ProxyConfig implements Serializable {
                 "config init serverBind {}, serverPort {}, configServerBind {}, configServerPort {}, configAdminUsername {}, configAdminPassword {}",
                 serverBind, serverPort, configServerBind, configServerPort, configAdminUsername, configAdminPassword);
 
-        update(null);
+        loadConfig();
     }
 
     public Integer getServerPort() {
@@ -180,65 +184,73 @@ public class ProxyConfig implements Serializable {
         return clients;
     }
 
-    /**
-     * 解析配置文件
-     */
-    public synchronized void update(String proxyMappingConfigJson) {
+    public synchronized String getRevision() {
+        return revision;
+    }
 
-        File file = new File(CONFIG_FILE);
+    public synchronized String updateIfCurrent(String expectedRevision, List<Client> clients) throws IOException {
+        if (!revision.equals(expectedRevision)) {
+            return null;
+        }
+        applyConfig(clients, true);
+        return revision;
+    }
+
+    private void loadConfig() {
+        Path file = Paths.get(CONFIG_FILE);
         try {
-            if (proxyMappingConfigJson == null && file.exists()) {
-                InputStream in = new FileInputStream(file);
-                byte[] buf = new byte[1024];
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                int readIndex;
-                while ((readIndex = in.read(buf)) != -1) {
-                    out.write(buf, 0, readIndex);
-                }
-
-                in.close();
-                proxyMappingConfigJson = new String(out.toByteArray(), Charset.forName("UTF-8"));
-            }
-        } catch (Exception e) {
-            throw new RuntimeException(e);
+            List<Client> loaded = Files.exists(file)
+                    ? JsonUtil.json2object(new String(Files.readAllBytes(file), StandardCharsets.UTF_8),
+                            new TypeToken<List<Client>>() {})
+                    : null;
+            applyConfig(loaded == null ? Collections.<Client>emptyList() : loaded, false);
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not load proxy configuration", e);
         }
+    }
 
-        List<Client> clients = JsonUtil.json2object(proxyMappingConfigJson, new TypeToken<List<Client>>() {
-        });
-        if (clients == null) {
-            clients = new ArrayList<Client>();
-        }
-
+    private void applyConfig(List<Client> clients, boolean persist) throws IOException {
         Map<String, List<Integer>> clientInetPortMapping = new HashMap<String, List<Integer>>();
         Map<Integer, String> inetPortLanInfoMapping = new HashMap<Integer, String>();
-        Map<Integer, String> inetPortProtocolMapping = new HashMap<Integer, String>();
-
         Map<Integer, UdpMapping> udpMappings = new HashMap<Integer, UdpMapping>();
 
-        // 构造端口映射关系
         for (Client client : clients) {
+            if (client == null || client.getClientKey() == null || client.getClientKey().trim().isEmpty()) {
+                throw new IllegalArgumentException("客户端密钥不能为空");
+            }
             String clientKey = client.getClientKey();
             if (clientInetPortMapping.containsKey(clientKey)) {
-                throw new IllegalArgumentException("密钥同时作为客户端标识，不能重复： " + clientKey);
+                throw new IllegalArgumentException("客户端密钥不能重复");
             }
-            List<ClientProxyMapping> mappings = client.getProxyMappings();
+            client.setStatus(0);
+            client.setHostIp(null);
+            if (client.getProxyMappings() == null) {
+                client.setProxyMappings(new ArrayList<ClientProxyMapping>());
+            }
             List<Integer> ports = new ArrayList<Integer>();
             clientInetPortMapping.put(clientKey, ports);
-            for (ClientProxyMapping mapping : mappings) {
+            for (ClientProxyMapping mapping : client.getProxyMappings()) {
+                if (mapping == null || mapping.getInetPort() == null) {
+                    throw new IllegalArgumentException("公网端口不能为空");
+                }
                 Integer port = mapping.getInetPort();
-                ports.add(port);
                 if (inetPortLanInfoMapping.containsKey(port)) {
                     throw new IllegalArgumentException("一个公网端口只能映射一个后端信息，不能重复: " + port);
                 }
-
-                // TCP / UDP 协议校验
                 String protocol = mapping.getProtocol();
-                String prev = inetPortProtocolMapping.put(port, protocol);
-                if (prev != null && !prev.equalsIgnoreCase(protocol)) {
-                    throw new IllegalArgumentException(
-                            "公网端口 " + port + " 不能同时配置 TCP 和 UDP 协议");
+                if (persist) {
+                    if (port < 1 || port > 65535 || ((port < tunnelPortStart || port > tunnelPortEnd)
+                            && !this.inetPortLanInfoMapping.containsKey(port))) {
+                        throw new IllegalArgumentException("公网端口须在 " + tunnelPortStart + "–" + tunnelPortEnd + " 范围内");
+                    }
+                    if (!"tcp".equalsIgnoreCase(protocol) && !"udp".equalsIgnoreCase(protocol)) {
+                        throw new IllegalArgumentException("隧道协议必须为 TCP 或 UDP");
+                    }
+                    if (mapping.getLan() == null || mapping.getLan().trim().isEmpty()) {
+                        throw new IllegalArgumentException("内网地址不能为空");
+                    }
                 }
-
+                ports.add(port);
                 inetPortLanInfoMapping.put(port, mapping.getLan());
                 if ("udp".equalsIgnoreCase(protocol)) {
                     udpMappings.put(port, new UdpMapping(clientKey, mapping.getLan()));
@@ -246,24 +258,31 @@ public class ProxyConfig implements Serializable {
             }
         }
 
-        // 替换之前的配置关系
+        if (persist) {
+            persistConfig(clients);
+            revision = UUID.randomUUID().toString();
+        }
         this.clientInetPortMapping = clientInetPortMapping;
         this.inetPortLanInfoMapping = inetPortLanInfoMapping;
         this.clients = clients;
         this.udpMappings = udpMappings;
-
-        if (proxyMappingConfigJson != null) {
-            try {
-                FileOutputStream out = new FileOutputStream(file);
-                out.write(proxyMappingConfigJson.getBytes(Charset.forName("UTF-8")));
-                out.flush();
-                out.close();
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
-        }
-
         notifyconfigChangedListeners();
+    }
+
+    private void persistConfig(List<Client> clients) throws IOException {
+        Path file = Paths.get(CONFIG_FILE);
+        Path staged = Files.createTempFile(file.getParent(), "config-", ".tmp");
+        try {
+            Files.write(staged, JsonUtil.object2json(clients).getBytes(StandardCharsets.UTF_8));
+            Files.move(staged, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException e) {
+            try {
+                Files.deleteIfExists(staged);
+            } catch (IOException cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
+            }
+            throw e;
+        }
     }
 
     /**
@@ -272,7 +291,11 @@ public class ProxyConfig implements Serializable {
     private void notifyconfigChangedListeners() {
         List<ConfigChangedListener> changedListeners = new ArrayList<ConfigChangedListener>(configChangedListeners);
         for (ConfigChangedListener changedListener : changedListeners) {
-            changedListener.onChanged();
+            try {
+                changedListener.onChanged();
+            } catch (RuntimeException e) {
+                logger.error("Could not notify a proxy configuration listener", e);
+            }
         }
     }
 

@@ -28,6 +28,13 @@
                     <label for="password" id="password-label"></label>
                     <input type="password" id="password" name="password" autocomplete="current-password" required>
                 </div>
+                <fieldset class="login-views" disabled>
+                    <legend id="view-label"></legend>
+                    <div class="login-view-options">
+                        <label><input type="radio" name="view" value="desktop" checked><span id="desktop-label"></span></label>
+                        <label><input type="radio" name="view" value="mobile"><span id="mobile-label"></span></label>
+                    </div>
+                </fieldset>
                 <p class="login-error" role="alert"></p>
                 <button type="submit" id="login-button" class="login-submit" disabled></button>
             </form>
@@ -39,11 +46,19 @@
     loadConsoleLanguage(function () {
         var button = $("#login-button");
         var notice = $(".login-error");
+        var views = $(".login-views");
         document.title = $.i18n.prop("login") + " · LanProxy";
         $("#login-title").text($.i18n.prop("login"));
         $(".login-description").text($.i18n.prop("console.login_description"));
         $("#username-label").text($.i18n.prop("username"));
         $("#password-label").text($.i18n.prop("password"));
+        $("#view-label").text($.i18n.prop("console.view"));
+        $("#desktop-label").text($.i18n.prop("console.desktop_view"));
+        $("#mobile-label").text($.i18n.prop("console.mobile_view"));
+        views.find("input[value='" + consoleView.initial() + "']").prop("checked", true);
+        views.prop("disabled", false).on("change", "input", function () {
+            consoleView.remember(this.value);
+        });
         button.text($.i18n.prop("login")).prop("disabled", false);
 
         function updateThemeButton() {
@@ -60,6 +75,8 @@
         $("#login-form").on("submit", function (event) {
             event.preventDefault();
             if (button.prop("disabled")) return;
+            var destination = consoleView.path(views.find(":checked").val());
+            views.prop("disabled", true);
             button.prop("disabled", true);
             notice.empty();
 
@@ -73,7 +90,7 @@
             }).done(function (response) {
                 if (response.code === 20000) {
                     document.cookie = "token=" + encodeURIComponent(response.data) + ";max-age=2592000;path=/;SameSite=Lax";
-                    window.location.href = "/lanproxy-config/";
+                    window.location.href = destination;
                 } else {
                     notice.text($.i18n.prop("console.login_error"));
                 }
@@ -81,6 +98,7 @@
                 notice.text(xhr.responseJSON && xhr.responseJSON.code === 40000
                     ? $.i18n.prop("console.login_error") : $.i18n.prop("console.error"));
             }).always(function () {
+                views.prop("disabled", false);
                 button.prop("disabled", false);
             });
         });

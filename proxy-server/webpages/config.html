@@ -66,15 +66,24 @@ button {
 	-webkit-transition-duration: 0.25s;
 	transition-duration: 0.25s;
 }
+
+.config-feedback { margin: 10px auto; }
+#previous-draft { overflow: auto; max-height: 320px; white-space: pre-wrap; }
 </style>
 
 </head>
 <body>
 	<div id="jsoneditor"></div>
 	<div class="op">
-		<button class="update-btn">提交更新</button>
+		<button class="update-btn" disabled>提交更新</button>
+		<button class="reload-btn" hidden>读取最新配置</button>
 		<a href="javascript:;" class="logout">退出登录</a>
 	</div>
+	<p class="config-feedback" role="status"></p>
+	<details id="draft-copy" hidden>
+		<summary>保存前的草稿</summary>
+		<pre id="previous-draft"></pre>
+	</details>
 	<script src="/jquery/jquery-3.1.1.min.js"></script>
 	<script>
 		// create the editor
@@ -85,66 +94,84 @@ button {
 		};
 		var editor = new JSONEditor(container, options, {});
 
-		$.ajax({
-			type : "POST",
-			url : "/config/detail",
-			contentType : "application/json; charset=utf-8",
-			data : JSON.stringify(editor.get()),
-			dataType : "json",
-			success : function(data) {
-				editor.set(data.data);
-			},
-			error : function(e) {
-				if (e.responseJSON.code == 40100) {
-					location.href = "/";
-				}
-			}
-		});
+        var revision;
+        var save = $(".update-btn");
+        var reload = $(".reload-btn");
+        var feedback = $(".config-feedback");
 
-		$(".update-btn").click(function() {
-			$.ajax({
-				type : "POST",
-				url : "/config/update",
-				contentType : "application/json; charset=utf-8",
-				data : JSON.stringify(editor.get()),
-				dataType : "json",
-				success : function(data) {
-					if (data.code == 20000) {
-						alert("配置更新成功");
-						window.location.href = "/config.html";
-					}
-				},
-				error : function(e) {
-					if (e.responseJSON.code == 40100) {
-						location.href = "/";
-					} else {
-						alert(e.responseJSON.message);
-					}
-				}
-			});
-		});
+        function request(url, body) {
+            return $.ajax({
+                type: "POST",
+                url: url,
+                contentType: "application/json; charset=utf-8",
+                dataType: "json",
+                timeout: 12000,
+                data: JSON.stringify(body)
+            });
+        }
 
-		$(".logout").click(function() {
-			$.ajax({
-				type : "POST",
-				url : "/logout",
-				contentType : "application/json; charset=utf-8",
-				data : JSON.stringify(editor.get()),
-				dataType : "json",
-				success : function(data) {
-					if (data.code == 20000) {
-						window.location.href = "/";
-					}
-				},
-				error : function(e) {
-					if (e.responseJSON.code == 40100) {
-						location.href = "/";
-					} else {
-						alert(e.responseJSON.message);
-					}
-				}
-			});
-		});
+        function showError(xhr) {
+            if (xhr.status === 401) {
+                location.href = "/";
+                return;
+            }
+            feedback.text(xhr.responseJSON && xhr.responseJSON.message || "请求失败，请重试。");
+        }
+
+        function loadConfig(keepDraft) {
+            reload.prop("disabled", true);
+            request("/config/detail", {}).done(function (data) {
+                if (keepDraft) {
+                    $("#previous-draft").text(editor.getText());
+                    $("#draft-copy").prop({hidden: false, open: true});
+                }
+                editor.set(data.data);
+                revision = data.revision;
+                feedback.text(keepDraft ? "已读取最新配置。原草稿保留在下方，请核对后将需要的修改合并到编辑器。" : "");
+                reload.prop("hidden", true).data("conflict", false);
+                save.prop("disabled", !revision);
+            }).fail(function (xhr) {
+                showError(xhr);
+                reload.prop("hidden", false);
+            }).always(function () { reload.prop("disabled", false); });
+        }
+
+        save.click(function () {
+            if (!revision) return;
+            var clients;
+            try {
+                clients = editor.get();
+            } catch (error) {
+                feedback.text("JSON 格式错误，请检查后再提交。");
+                return;
+            }
+            if (!Array.isArray(clients)) {
+                feedback.text("请提交客户端配置数组。");
+                return;
+            }
+            save.prop("disabled", true);
+            request("/config/update", {revision: revision, clients: clients}).done(function (data) {
+                revision = data.revision;
+                feedback.text("配置已保存");
+                $("#draft-copy").prop({hidden: true, open: false});
+                $("#previous-draft").empty();
+            }).fail(function (xhr) {
+                if (xhr.status === 409) {
+                    revision = null;
+                    feedback.text("其他页面已修改配置。读取最新配置后可以对照原草稿继续编辑。");
+                    reload.prop("hidden", false).data("conflict", true).focus();
+                } else {
+                    showError(xhr);
+                }
+            }).always(function () { save.prop("disabled", !revision); });
+        });
+
+        reload.click(function () { loadConfig(reload.data("conflict") === true); });
+        $(".logout").click(function () {
+            request("/logout", {}).done(function () { window.location.href = "/"; }).fail(showError);
+        });
+        loadConfig(false);
+
 	</script>
 </body>
 </html>

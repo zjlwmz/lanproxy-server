@@ -272,7 +272,17 @@
 .lp-console .layui-table td, .lp-console .layui-table th { padding: 12px 16px; border: 0; border-bottom: 1px solid var(--line-quiet); line-height: 1.55; }
 .lp-console .layui-table th { color: var(--muted); font-size: 12px; font-weight: 650; text-align: start; white-space: nowrap; }
 .lp-console .layui-table tr:last-child td { border-bottom: 0; }
-.lp-console .layui-table tbody tr:hover { background: var(--hover); }
+/* Layui marks its built-in row hover and selection colors as important. */
+.lp-console .layui-table tbody tr:hover,
+.lp-console .layui-table tbody tr.layui-table-hover {
+    background-color: var(--hover) !important;
+}
+
+.lp-console .layui-table tbody tr:focus-within,
+.lp-console .layui-table tbody tr.layui-table-click,
+.lp-console .layui-table tbody tr[aria-selected="true"] {
+    background-color: var(--accent-wash) !important;
+}
 .lp-console .tunnel-table { min-width: 720px; }
 .lp-console .metrics-table { min-width: 430px; }
 
@@ -349,10 +359,42 @@
 .login-card h1 { margin: 0; font-size: 29px; line-height: 1.2; letter-spacing: -.03em; }
 .login-card .login-description { margin: 9px 0 23px; color: var(--muted); }
 .login-field { display: grid; gap: 6px; margin-bottom: 14px; }
-.lp-login input { width: 100%; height: 42px; }
+
+.login-views { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; }
+.login-views legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 650; }
+.login-view-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.login-view-options label { position: relative; display: grid; cursor: pointer; }
+.login-view-options input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.login-view-options span {
+    display: grid;
+    place-items: center;
+    min-height: 44px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--input);
+    color: var(--muted);
+    font-weight: 650;
+    text-align: center;
+}
+.login-view-options input:checked + span { border-color: var(--accent); background: var(--accent-wash); color: var(--accent-strong); }
+.login-view-options input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.login-views:disabled label { cursor: default; }
+.lp-login .login-field input { width: 100%; height: 42px; }
 .lp-login .login-submit { width: 100%; min-height: 42px; margin-top: 8px; }
 .login-error { margin: 0; color: var(--rose); font-size: 13px; }
 .login-error:empty { display: none; }
+
+.config-recovery {
+    margin: 14px 0;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+.config-recovery p { margin: 0 0 8px; }
+.lp-console .config-recovery [hidden] { display: none; }
 
 @media (max-width: 760px) {
     :root { --top-height: 54px; }
@@ -388,4 +430,30 @@
     .brand-wordmark { font-size: 14px; }
     .console-brand { gap: 6px; }
     .top-button { padding: 0 7px; }
+}
+
+@media (max-width: 420px) {
+    .console-view-link { position: relative; width: 34px; padding: 0; }
+    .console-view-link span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+    .console-view-link::before {
+        content: "";
+        width: 11px;
+        height: 17px;
+        border: 1.5px solid currentColor;
+        border-radius: 3px;
+    }
+    .console-view-link::after {
+        position: absolute;
+        bottom: 10px;
+        width: 3px;
+        height: 1px;
+        background: currentColor;
+        content: "";
+    }
 }

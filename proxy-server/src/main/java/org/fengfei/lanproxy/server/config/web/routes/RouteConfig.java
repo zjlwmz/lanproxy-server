@@ -1,7 +1,9 @@
 package org.fengfei.lanproxy.server.config.web.routes;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -40,6 +42,11 @@ public class RouteConfig {
 
     /** 管理员不能同时在多个地方登录 */
     private static volatile String token;
+
+    private static final class ConfigUpdate {
+        private String revision;
+        private List<Client> clients;
+    }
 
     public static void init(ProxyServerContainer proxyServer) {
 
@@ -82,21 +89,30 @@ public class RouteConfig {
 
             @Override
             public ResponseInfo request(FullHttpRequest request) {
-                List<Client> clients = ProxyConfig.getInstance().getClients();
-                for (Client client : clients) {
-                    Channel channel = ProxyChannelManager.getCmdChannel(client.getClientKey());
-                    if (channel != null) {
-                        client.setStatus(1);// online
-                        InetSocketAddress remoteAddr = (InetSocketAddress) channel.remoteAddress();
-                        if (remoteAddr != null) {
-                            client.setHostIp(remoteAddr.getAddress().getHostAddress());
-                        }
-                    } else {
-                        client.setStatus(0);// offline
-                        client.setHostIp(null);
-                    }
+                ProxyConfig config = ProxyConfig.getInstance();
+                List<Client> clients;
+                String revision;
+                synchronized (config) {
+                    clients = config.getClients();
+                    revision = config.getRevision();
                 }
-                return ResponseInfo.build(ProxyConfig.getInstance().getClients());
+                List<Client> snapshot = new ArrayList<>(clients.size());
+                for (Client client : clients) {
+                    Client data = new Client();
+                    data.setName(client.getName());
+                    data.setClientKey(client.getClientKey());
+                    data.setProxyMappings(client.getProxyMappings());
+                    Channel channel = ProxyChannelManager.getCmdChannel(client.getClientKey());
+                    if (channel != null && channel.isActive()) {
+                        data.setStatus(1);
+                        if (channel.remoteAddress() instanceof InetSocketAddress) {
+                            InetSocketAddress address = (InetSocketAddress) channel.remoteAddress();
+                            data.setHostIp(address.getHostString());
+                        }
+                    }
+                    snapshot.add(data);
+                }
+                return ResponseInfo.withRevision(snapshot, revision);
             }
         });
 
@@ -109,23 +125,23 @@ public class RouteConfig {
 
             @Override
             public ResponseInfo request(FullHttpRequest request) {
-                byte[] buf = new byte[request.content().readableBytes()];
-                request.content().readBytes(buf);
-                String config = new String(buf, Charset.forName("UTF-8"));
-                List<Client> clients = JsonUtil.json2object(config, new TypeToken<List<Client>>() {
-                });
-                if (clients == null) {
-                    return ResponseInfo.build(ResponseInfo.CODE_INVILID_PARAMS, "Error json config");
+                ConfigUpdate update = JsonUtil.json2object(request.content().toString(StandardCharsets.UTF_8),
+                        new TypeToken<ConfigUpdate>() {});
+                if (update == null || update.revision == null || update.revision.isEmpty() || update.clients == null) {
+                    return ResponseInfo.build(ResponseInfo.CODE_INVILID_PARAMS, "提交时必须包含配置及配置版本");
                 }
-
                 try {
-                    ProxyConfig.getInstance().update(config);
-                } catch (Exception ex) {
-                    logger.error("config update error", ex);
+                    String revision = ProxyConfig.getInstance().updateIfCurrent(update.revision, update.clients);
+                    if (revision == null) {
+                        return ResponseInfo.build(ResponseInfo.CODE_CONFIG_CONFLICT, "配置已更新，请读取最新配置后再保存");
+                    }
+                    return ResponseInfo.withRevision(null, revision);
+                } catch (IllegalArgumentException ex) {
                     return ResponseInfo.build(ResponseInfo.CODE_INVILID_PARAMS, ex.getMessage());
+                } catch (IOException ex) {
+                    logger.error("Could not write proxy configuration", ex);
+                    return ResponseInfo.build(ResponseInfo.CODE_SYSTEM_ERROR, "保存配置失败");
                 }
-
-                return ResponseInfo.build(ResponseInfo.CODE_OK, "success");
             }
         });
 

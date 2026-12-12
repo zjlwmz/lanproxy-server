@@ -62,6 +62,7 @@
     var refresh = root.find(".refresh-clients");
     var search = root.find(".client-search");
     var current = [];
+    var base;
 
     function showMessage(key) {
         root.find(".no-client-match").hide();
@@ -86,7 +87,8 @@
         return api_invoke("/config/detail", {}, function (response) {
             if (!$.contains(document, root[0])) return;
             current = response.data;
-            setClientConfig(current);
+            setClientConfig(current, response.revision);
+            base = clientConfigSnapshot();
             root.find("[data-stat=clients]").text(current.length);
             root.find("[data-stat=online]").text(current.filter(function (client) { return Number(client.status) === 1; }).length);
             root.find("[data-stat=tunnels]").text(current.reduce(function (total, client) {
@@ -115,14 +117,20 @@
             return;
         }
 
+        var selected = base;
         layer.confirm($.i18n.prop("public.confirm.delete"), {
             title: $.i18n.prop("public.tips"),
             btn: [$.i18n.prop("public.ok"), $.i18n.prop("public.cancel")]
         }, function (dialog) {
             layer.close(dialog);
-            var updated = current.slice();
+            var updated = selected.clients.slice();
             updated.splice(index, 1);
-            api_invoke("/config/update", updated, loadClients);
+            saveClientConfig(selected, updated, loadClients, function () {
+                layer.alert($.i18n.prop("console.config_conflict"), function (notice) {
+                    layer.close(notice);
+                    if ($.contains(document, root[0])) loadClients();
+                });
+            });
         });
     });
     loadClients();
